@@ -17,11 +17,14 @@
 
 ## Definition of Done (zadanie z kodem)
 - Kod trafił do `develop` przez pull request z review innej osoby.
-- Testy przechodzą w CI.
+- Testy wyprowadzone z kryteriów akceptacji przechodzą w CI.
 - Kryteria akceptacji sprawdzone przez inną osobę.
 - Migracje działają na czystej bazie.
+- Aplikacja działa w `docker compose up`.
 - Nowe widoki mają sprawdzone uprawnienia ról.
 - Dokumentacja i `spec.md` są aktualne, jeśli zmieniła się funkcja.
+- Wszystkie sub-taski są Done (niepotrzebne usunięte z komentarzem w story).
+- Story przechodzi na Done dopiero po merge'u do `develop`.
 
 ## Definition of Done (zadanie dokumentacyjne)
 - Strona/plik ma autora i status.
