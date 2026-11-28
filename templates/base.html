@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="pl">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Data Governance{% endblock %}</title>
+    <style>
+        body { font-family: system-ui, sans-serif; max-width: 48rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.5; }
+        header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+        label { display: block; margin-top: 1rem; }
+        input { display: block; box-sizing: border-box; width: 100%; max-width: 24rem; padding: .5rem; }
+        button { margin-top: 1rem; padding: .5rem 1rem; cursor: pointer; }
+        .error { color: #9b1c1c; }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>Data Governance</h1>
+        {% if user.is_authenticated %}
+            <form method="post" action="{% url 'logout' %}">
+                {% csrf_token %}
+                <button type="submit">Wyloguj</button>
+            </form>
+        {% endif %}
+    </header>
+    <main>{% block content %}{% endblock %}</main>
+</body>
+</html>
