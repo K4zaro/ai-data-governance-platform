@@ -11,7 +11,12 @@
 ## Checklista
 - [ ] Zmiany są zgodne z kryteriami akceptacji ticketu
 - [ ] Wszystkie sub-taski powyżej są zrobione i oznaczone jako Done w Jirze
-- [ ] Testy (jeśli dotyczy) przechodzą
+- [ ] Testy wyprowadzone z kryteriów akceptacji przechodzą w CI
+- [ ] Migracje działają na czystej bazie (jeśli dotyczy)
+- [ ] Aplikacja działa w `docker compose up`
 - [ ] Nowe widoki mają sprawdzone uprawnienia ról (jeśli dotyczy)
-- [ ] Dokumentacja i wymagania są aktualne
-- [ ] Zmiany przejrzała co najmniej jedna inna osoba
+- [ ] Dokumentacja i `spec.md` są aktualne (jeśli zmieniła się funkcja)
+
+### Reviewer
+- [ ] Kryteria akceptacji sprawdzone przez osobę inną niż autor
+- [ ] Review zatwierdzone
