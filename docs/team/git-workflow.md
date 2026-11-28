@@ -2,7 +2,7 @@
 
 - Gałęzie: `main` (stabilna), `develop` (integracja), `feature/<KLUCZ>-<nr>-krotki-opis`, np. `feature/<KLUCZ>-12-upload-csv`.
 - Zmiany tylko przez pull request do `develop`; minimum jedno review innej osoby; CI musi przejść. Autor PR nie zatwierdza własnego PR.
-- Commity: krótkie, w trybie rozkazującym (np. „Dodaj endpoint rejestracji zbioru”), klucz sub-taska (lub ticketu, jeśli nie ma sub-tasków) na początku tytułu, np. `IAP-42 Dodaj...`.
+- Commity: krótkie, w trybie rozkazującym (np. „Dodaj endpoint rejestracji zbioru”), klucz sub-taska (lub ticketu, jeśli nie ma sub-tasków) na początku tytułu, np. `IAP-42: Dodaj...`.
 - Sposób merge'a: zwykły merge. Po merge usuwamy gałąź.
 - `main` aktualizujemy z `develop` na koniec sprintu.
 - Nie używamy `git push --force` na wspólnych gałęziach (historia jest potrzebna do importu).
