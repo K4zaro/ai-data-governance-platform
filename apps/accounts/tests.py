@@ -1,3 +1,5 @@
+from urllib.parse import urlencode
+
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
@@ -22,9 +24,16 @@ class AuthenticationTests(TestCase):
         self.assertContains(self.client.get(reverse("home")), "Witaj, testuser.")
 
     def test_invalid_credentials_show_same_generic_message(self):
+        get_user_model().objects.create_user(
+            username="inactiveuser",
+            password="ExamplePassword123!",
+            is_active=False,
+        )
+        error_responses = []
         for username, password in (
             ("testuser", "wrong-password"),
             ("unknown-user", "ExamplePassword123!"),
+            ("inactiveuser", "ExamplePassword123!"),
         ):
             with self.subTest(username=username):
                 response = self.client.post(
@@ -32,9 +41,39 @@ class AuthenticationTests(TestCase):
                     {"username": username, "password": password},
                 )
                 self.assertEqual(response.status_code, 200)
-                self.assertContains(response, "Nieprawidłowy login lub hasło.")
-                self.assertNotContains(response, "nie istnieje")
-                self.assertNotContains(response, "Witaj,")
+                self.assertContains(
+                    response, "Nieprawidłowy login lub hasło.", count=1
+                )
+                self.assertFalse(response.wsgi_request.user.is_authenticated)
+                error_responses.append(response.context["form"].errors.as_json())
+
+        self.assertEqual(error_responses[0], error_responses[1])
+        self.assertEqual(error_responses[0], error_responses[2])
+
+    def test_external_next_url_is_ignored(self):
+        login_url = f'{reverse("login")}?{urlencode({"next": "https://lowkey_evil.com"})}'
+
+        response = self.client.post(
+            login_url,
+            {"username": "testuser", "password": "ExamplePassword123!"},
+        )
+
+        self.assertRedirects(response, reverse("home"))
+
+    def test_login_rotates_existing_session_key(self):
+        session = self.client.session
+        session["pre_login_marker"] = "anonymous"
+        session.save()
+        anonymous_session_key = session.session_key
+
+        response = self.client.post(
+            reverse("login"),
+            {"username": "testuser", "password": "ExamplePassword123!"},
+        )
+
+        self.assertRedirects(response, reverse("home"))
+        self.assertNotEqual(anonymous_session_key, self.client.session.session_key)
+        self.assertEqual(self.client.session["pre_login_marker"], "anonymous")
 
     def test_anonymous_user_is_redirected_to_login_then_back_home(self):
         response = self.client.get(reverse("home"))
