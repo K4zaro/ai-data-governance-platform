@@ -135,6 +135,7 @@ LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'home'
 LOGOUT_REDIRECT_URL = 'login'
 SESSION_COOKIE_AGE = 60 * 60
+DEMO_MODE = os.environ.get("DEMO_MODE", "false").lower() == "true"
 
 CELERY_BROKER_URL = os.environ["CELERY_BROKER_URL"]
 
