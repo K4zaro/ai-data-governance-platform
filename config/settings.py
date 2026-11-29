@@ -125,6 +125,33 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = 'static/'
+STATIC_ROOT = BASE_DIR / "staticfiles"
+
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"
+
+# Raw dataset files storage (IAP-63, ADR-0007, NFR-1)
+# Stored outside public directories (MEDIA_ROOT / STATIC_ROOT); mounted via Docker volume in web & worker.
+DATASET_STORAGE_ROOT = Path(
+    os.environ.get("DATASET_STORAGE_ROOT", "").strip()
+    or str(BASE_DIR / "var" / "datasets")
+).resolve()
+DATASET_STORAGE_BACKEND = (
+    os.environ.get("DATASET_STORAGE_BACKEND", "").strip()
+    or "apps.catalog.storage.DatasetFileSystemStorage"
+)
+
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+    },
+    "datasets": {
+        "BACKEND": DATASET_STORAGE_BACKEND,
+    },
+}
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
