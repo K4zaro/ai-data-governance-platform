@@ -5,7 +5,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from apps.accounts.roles import Role
 
@@ -13,6 +13,7 @@ from apps.accounts.roles import Role
 DEMO_PASSWORD = "ExampleDemoPassword123!"
 
 
+@override_settings(DEMO_MODE=True)
 class CreateDemoUsersTests(TestCase):
     def run_command(self, password=DEMO_PASSWORD):
         with patch.dict(os.environ, {"DEMO_USER_PASSWORD": password}):
@@ -62,6 +63,13 @@ class CreateDemoUsersTests(TestCase):
     def test_requires_explicit_password(self):
         with self.assertRaisesMessage(CommandError, "DEMO_USER_PASSWORD"):
             self.run_command(password="")
+
+        self.assertFalse(get_user_model().objects.filter(username__startswith="demo_").exists())
+
+    @override_settings(DEMO_MODE=False)
+    def test_refuses_to_create_users_when_demo_mode_is_disabled(self):
+        with self.assertRaisesMessage(CommandError, "DEMO_MODE=true"):
+            self.run_command()
 
         self.assertFalse(get_user_model().objects.filter(username__startswith="demo_").exists())
 

@@ -1,5 +1,6 @@
 import os
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.contrib.auth.password_validation import validate_password
@@ -17,6 +18,9 @@ class Command(BaseCommand):
     )
 
     def handle(self, *args, **options):
+        if not settings.DEMO_MODE:
+            raise CommandError("Tryb demo jest wyłączony. Ustaw DEMO_MODE=true.")
+
         password = os.environ.get("DEMO_USER_PASSWORD", "")
         if not password:
             raise CommandError("Ustaw DEMO_USER_PASSWORD przed utworzeniem kont demo.")

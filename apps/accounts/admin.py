@@ -132,6 +132,8 @@ class RoleUserAdmin(UserAdmin):
             and Role.ADMIN.value not in after_roles
             and not user.is_superuser
         ):
+            # Odebranie roli ADMIN zawsze odbiera dostęp do panelu, nawet jeśli
+            # is_staff ustawiono wcześniej z innego powodu. Superuser go zachowuje.
             user.is_staff = False
             user.save(update_fields=["is_staff"])
 
