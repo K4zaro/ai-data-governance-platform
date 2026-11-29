@@ -125,6 +125,29 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = 'static/'
+STATIC_ROOT = BASE_DIR / "staticfiles"
+
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"
+
+# Raw dataset files storage (IAP-63, ADR-0007, NFR-1)
+# Stored outside public directories (MEDIA_ROOT / STATIC_ROOT); mounted via Docker volume in web & worker.
+DATASET_STORAGE_ROOT = Path(
+    os.environ.get("DATASET_STORAGE_ROOT", "").strip()
+    or str(BASE_DIR / "var" / "datasets")
+).resolve()
+
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+    },
+    "datasets": {
+        "BACKEND": "apps.catalog.storage.DatasetFileSystemStorage",
+    },
+}
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -135,6 +158,7 @@ LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'home'
 LOGOUT_REDIRECT_URL = 'login'
 SESSION_COOKIE_AGE = 60 * 60
+DEMO_MODE = os.environ.get("DEMO_MODE", "false").lower() == "true"
 
 CELERY_BROKER_URL = os.environ["CELERY_BROKER_URL"]
 

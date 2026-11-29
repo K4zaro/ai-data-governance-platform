@@ -3,8 +3,11 @@ services:
     image: governance-app:dev
     build: .
     command: python manage.py runserver 0.0.0.0:8000
+    environment:
+      DATASET_STORAGE_ROOT: /var/lib/governance/datasets
     volumes:
       - .:/app
+      - datasets_data:/var/lib/governance/datasets
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -18,8 +21,11 @@ services:
   worker:
     image: governance-app:dev
     command: celery -A config worker --loglevel=info
+    environment:
+      DATASET_STORAGE_ROOT: /var/lib/governance/datasets
     volumes:
       - .:/app
+      - datasets_data:/var/lib/governance/datasets
     depends_on:
       postgres:
         condition: service_healthy
@@ -47,3 +53,4 @@ services:
 
 volumes:
   postgres_data:
+  datasets_data:
