@@ -28,6 +28,7 @@ class CreateDemoUsersTests(TestCase):
                 user = User.objects.get(username=f"demo_{role.value.lower()}")
                 self.assertTrue(user.check_password(DEMO_PASSWORD))
                 self.assertNotEqual(user.password, DEMO_PASSWORD)
+                self.assertEqual(user.is_staff, role is Role.ADMIN)
                 self.assertEqual(
                     list(user.groups.values_list("name", flat=True)),
                     [role.value],
@@ -45,6 +46,18 @@ class CreateDemoUsersTests(TestCase):
         self.assertEqual(User.objects.filter(username__startswith="demo_").count(), len(Role))
         user.refresh_from_db()
         self.assertTrue(user.check_password("ChangedPassword123!"))
+
+    def test_rerun_restores_staff_access_for_demo_admin(self):
+        self.run_command()
+        admin_user = get_user_model().objects.get(username="demo_admin")
+        admin_user.is_staff = False
+        admin_user.save(update_fields=["is_staff"])
+
+        self.run_command()
+
+        admin_user.refresh_from_db()
+        self.assertTrue(admin_user.is_staff)
+        self.assertTrue(admin_user.groups.filter(name=Role.ADMIN.value).exists())
 
     def test_requires_explicit_password(self):
         with self.assertRaisesMessage(CommandError, "DEMO_USER_PASSWORD"):

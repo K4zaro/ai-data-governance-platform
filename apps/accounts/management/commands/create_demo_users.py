@@ -43,7 +43,11 @@ class Command(BaseCommand):
                 try:
                     user = User.objects.get(username=username)
                 except User.DoesNotExist:
-                    user = User.objects.create_user(username=username, password=password)
+                    user = User.objects.create_user(
+                        username=username,
+                        password=password,
+                        is_staff=role is Role.ADMIN,
+                    )
                     user.groups.add(groups[role.value])
                     results.append(f"Utworzono konto {username} ({role.value}).")
                 else:
@@ -52,7 +56,12 @@ class Command(BaseCommand):
                         raise CommandError(
                             f"Konto {username} już istnieje z innymi grupami; nie zmieniono jego uprawnień."
                         )
-                    results.append(f"Konto {username} już istnieje; pozostawiono je bez zmian.")
+                    if role is Role.ADMIN and not user.is_staff:
+                        user.is_staff = True
+                        user.save(update_fields=["is_staff"])
+                        results.append(f"Konto {username} otrzymało dostęp do panelu admina.")
+                    else:
+                        results.append(f"Konto {username} już istnieje; pozostawiono je bez zmian.")
 
         for result in results:
             self.stdout.write(result)
