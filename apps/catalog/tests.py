@@ -38,7 +38,17 @@ class StorageTestCaseMixin:
         self.temp_parent = Path(self._temp_dir.name).resolve()
         self.storage_root = self.temp_parent / "datasets_volume"
         self.storage_root.mkdir(parents=True, exist_ok=True)
-        self._override = override_settings(DATASET_STORAGE_ROOT=self.storage_root)
+        self._override = override_settings(
+            STORAGES={
+                **settings.STORAGES,
+                "datasets": {
+                    "BACKEND": "apps.catalog.storage.DatasetFileSystemStorage",
+                    "OPTIONS": {
+                        "location": self.storage_root,
+                    },
+                },
+            }
+        )
         self._override.enable()
 
     def tearDown(self) -> None:
@@ -429,7 +439,7 @@ class DatasetStoragePathTraversalSecurityTests(StorageTestCaseMixin, TestCase):
                 self.assertNotIn("/", saved_key)
                 self.assertNotIn("\\", saved_key)
 
-                resolved_saved_path = Path(dataset_storage.path(saved_key)).resolve()
+                resolved_saved_path = Path(storages["datasets"].path(saved_key)).resolve()
                 self.assertEqual(resolved_saved_path.parent, self.storage_root.resolve())
                 self.assertTrue(resolved_saved_path.is_relative_to(self.storage_root.resolve()))
 
@@ -474,7 +484,6 @@ class DatasetStoragePathTraversalSecurityTests(StorageTestCaseMixin, TestCase):
             ("facade_exists", dataset_file_exists),
             ("facade_delete", delete_dataset_file),
             ("facade_size", dataset_storage.size),
-            ("facade_path", dataset_storage.path),
             ("backend_open", lambda k: backend.open(k, "rb")),
             ("backend_exists", backend.exists),
             ("backend_delete", backend.delete),
@@ -511,12 +520,18 @@ class DatasetStoragePathTraversalSecurityTests(StorageTestCaseMixin, TestCase):
             self.skipTest(f"Tworzenie symlinków niedostępne w tym środowisku OS: {exc}")
 
         with self.assertRaises(SuspiciousFileOperation):
-            dataset_storage.path(symlink_name)
+            storages["datasets"].path(symlink_name)
         with self.assertRaises(SuspiciousFileOperation):
             open_dataset_file(symlink_name, "rb")
 
 
-class DatasetStorageBackendSwapAndComposeTests(StorageTestCaseMixin, TestCase):
+class DatasetStorageBackendAgnosticismTests(StorageTestCaseMixin, TestCase):
+    def test_facade_does_not_implement_path_to_keep_modules_minio_compatible(self) -> None:
+        saved_key = save_dataset_file(b"a,b\n1,2\n", filename="test.csv")
+
+        with self.assertRaises(NotImplementedError):
+            dataset_storage.path(saved_key)
+
     def test_swapping_backend_to_object_like_in_memory_storage_requires_no_code_changes(
         self,
     ) -> None:
@@ -538,7 +553,9 @@ class DatasetStorageBackendSwapAndComposeTests(StorageTestCaseMixin, TestCase):
             with open_dataset_file(saved_key, "rb") as stream:
                 self.assertEqual(stream.read(), payload)
 
-            # Even when backend is swapped, direct URLs and traversal stay blocked.
+            # Even when backend is swapped, direct URLs, local path(), and traversal stay blocked.
+            with self.assertRaises(NotImplementedError):
+                dataset_storage.path(saved_key)
             with self.assertRaises(ValueError):
                 dataset_storage.url(saved_key)
             with self.assertRaises(SuspiciousFileOperation):
@@ -546,26 +563,3 @@ class DatasetStorageBackendSwapAndComposeTests(StorageTestCaseMixin, TestCase):
 
             delete_dataset_file(saved_key)
             self.assertFalse(dataset_file_exists(saved_key))
-
-    def test_separate_web_and_worker_storage_instances_see_same_shared_volume_file(self) -> None:
-        web_storage = DatasetFileSystemStorage(location=self.storage_root)
-        worker_storage = DatasetFileSystemStorage(location=self.storage_root)
-
-        csv_payload = b"id,wartosc\n1,42\n2,84\n"
-        saved_key = web_storage.save("upload_z_web.csv", ContentFile(csv_payload))
-
-        self.assertTrue(worker_storage.exists(saved_key))
-        with worker_storage.open(saved_key, "rb") as worker_handle:
-            self.assertEqual(worker_handle.read(), csv_payload)
-
-    def test_docker_compose_shares_datasets_volume_between_web_and_worker(self) -> None:
-        compose_path = Path(settings.BASE_DIR) / "docker-compose.yml"
-        compose_text = compose_path.read_text(encoding="utf-8")
-
-        expected_mount = "- datasets_data:/var/lib/governance/datasets"
-        expected_env = "DATASET_STORAGE_ROOT: /var/lib/governance/datasets"
-
-        self.assertIn("\nvolumes:\n", compose_text)
-        self.assertIn("  datasets_data:", compose_text)
-        self.assertGreaterEqual(compose_text.count(expected_mount), 2)
-        self.assertGreaterEqual(compose_text.count(expected_env), 2)

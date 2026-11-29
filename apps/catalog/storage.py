@@ -10,8 +10,6 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, SuspiciousFileOperation
 from django.core.files.base import ContentFile, File
 from django.core.files.storage import FileSystemStorage, Storage, storages
-from django.core.signals import setting_changed
-from django.dispatch import receiver
 from django.utils.deconstruct import deconstructible
 from django.utils.functional import cached_property
 
@@ -379,10 +377,6 @@ class DatasetStorage(Storage):
         validated_name = validate_storage_key(name)
         return self.backend.size(validated_name)
 
-    def path(self, name: str) -> str:
-        validated_name = validate_storage_key(name)
-        return self.backend.path(validated_name)
-
     def url(self, name: str | None) -> str:
         raise ValueError("Pliki zbiorów nie są dostępne przez bezpośredni URL (NFR-1).")
 
@@ -417,22 +411,4 @@ def dataset_file_exists(file_path: str) -> bool:
 def delete_dataset_file(file_path: str) -> None:
     """Delete a stored dataset file by its storage key."""
     dataset_storage.delete(file_path)
-
-
-@receiver(setting_changed)
-def _reset_dataset_storage_on_setting_change(*, setting: str, **kwargs: Any) -> None:
-    if setting in {
-        "DATASET_STORAGE_ROOT",
-        "DATASET_STORAGE_BACKEND",
-        "DATASET_STORAGE_ALLOWED_EXTENSIONS",
-        "MEDIA_ROOT",
-        "STATIC_ROOT",
-    }:
-        cached_storages = getattr(storages, "_storages", None)
-        if isinstance(cached_storages, dict):
-            cached_storages.pop(DATASET_STORAGE_ALIAS, None)
-        if setting == "DATASET_STORAGE_BACKEND":
-            storages.__dict__.pop("backends", None)
-            if hasattr(storages, "_backends"):
-                storages._backends = None
 

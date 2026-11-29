@@ -136,10 +136,6 @@ DATASET_STORAGE_ROOT = Path(
     os.environ.get("DATASET_STORAGE_ROOT", "").strip()
     or str(BASE_DIR / "var" / "datasets")
 ).resolve()
-DATASET_STORAGE_BACKEND = (
-    os.environ.get("DATASET_STORAGE_BACKEND", "").strip()
-    or "apps.catalog.storage.DatasetFileSystemStorage"
-)
 
 STORAGES = {
     "default": {
@@ -149,7 +145,7 @@ STORAGES = {
         "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
     },
     "datasets": {
-        "BACKEND": DATASET_STORAGE_BACKEND,
+        "BACKEND": "apps.catalog.storage.DatasetFileSystemStorage",
     },
 }
 
