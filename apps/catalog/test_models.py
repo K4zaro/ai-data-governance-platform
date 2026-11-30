@@ -65,10 +65,23 @@ class CatalogModelTests(TestCase):
                 dataset=self.dataset, user=self.user, role=role, assigned_by=self.user
             )
 
-    def test_column_defaults(self) -> None:
+    def test_column_is_unclassified_by_default(self) -> None:
         col = DatasetColumn.objects.create(version=self._version(), name="pesel", dtype="str")
-        self.assertEqual(col.classification, DatasetColumn.Classification.INTERNAL)
-        self.assertEqual(col.classified_by, DatasetColumn.ClassifiedBy.AUTO)
+        self.assertIsNone(col.classification)
+        self.assertIsNone(col.classified_by)
+
+    def test_column_can_store_classification(self) -> None:
+        col = DatasetColumn.objects.create(
+            version=self._version(),
+            name="pesel",
+            dtype="str",
+            classification=DatasetColumn.Classification.PII,
+            detected_type="PESEL",
+            classified_by=DatasetColumn.ClassifiedBy.AUTO,
+        )
+        col.refresh_from_db()
+        self.assertEqual(col.classification, "PII")
+        self.assertEqual(col.classified_by, "AUTO")
 
     def test_contains_pii_is_on_version_not_dataset(self) -> None:
         self.assertNotIn("contains_pii", [f.name for f in Dataset._meta.get_fields()])

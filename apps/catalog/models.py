@@ -74,21 +74,27 @@ class DatasetColumn(models.Model):
     version = models.ForeignKey(DatasetVersion, on_delete=models.CASCADE, related_name="columns")
     name = models.CharField(max_length=255)
     dtype = models.CharField(max_length=50)
-    # Domyślna wartość tymczasowa do czasu IAP-11 (profilowanie nadaje docelową)
     classification = models.CharField(
-        max_length=20, choices=Classification.choices, default=Classification.INTERNAL
+        max_length=20,
+        choices=Classification.choices,
+        null=True,
+        blank=True,
+        help_text="NULL = jeszcze nie sklasyfikowano",
     )
     detected_type = models.CharField(max_length=50, blank=True)  # np. PESEL, EMAIL
     classified_by = models.CharField(
-        max_length=10, choices=ClassifiedBy.choices, default=ClassifiedBy.AUTO
+        max_length=10,
+        choices=ClassifiedBy.choices,
+        null=True,
+        blank=True,
+        help_text="NULL = jeszcze nie sklasyfikowano",
     )
 
     class Meta:
         db_table = "dataset_columns"
 
     def __str__(self):
-        return f"{self.name} ({self.classification})"
-
+        return f"{self.name} ({self.classification or 'niesklasyfikowana'})"
 
 class DatasetAssignment(models.Model):
     class Role(models.TextChoices):
