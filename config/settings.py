@@ -143,6 +143,8 @@ DATASET_STORAGE_ROOT = Path(
     or str(BASE_DIR / "var" / "datasets")
 ).resolve()
 
+DATASET_MAX_UPLOAD_BYTES = int(os.environ.get("DATASET_MAX_UPLOAD_MB", "50")) * 1024 * 1024
+
 STORAGES = {
     "default": {
         "BACKEND": "django.core.files.storage.FileSystemStorage",
