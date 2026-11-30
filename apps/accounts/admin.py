@@ -7,6 +7,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from apps.audit.models import AuditAction
 from apps.audit.services import log_audit_event
 
+from .permissions import has_user_admin_access
 from .roles import ROLE_NAMES, Role
 
 
@@ -27,27 +28,18 @@ class RoleUserAdmin(UserAdmin):
         )
         raise PermissionDenied("Nie masz uprawnień do tej operacji.")
 
-    def _is_role_admin(self, request):
-        user = request.user
-        return (
-            user.is_authenticated
-            and user.is_active
-            and user.is_staff
-            and user.groups.filter(name=Role.ADMIN.value).exists()
-        )
-
     def has_module_permission(self, request):
-        return request.user.is_superuser or self._is_role_admin(request)
+        return has_user_admin_access(request.user)
 
     def has_view_permission(self, request, obj=None):
         if request.user.is_superuser:
             return super().has_view_permission(request, obj)
-        return self._is_role_admin(request) and (obj is None or not obj.is_superuser)
+        return has_user_admin_access(request.user) and (obj is None or not obj.is_superuser)
 
     def has_change_permission(self, request, obj=None):
         if request.user.is_superuser:
             return super().has_change_permission(request, obj)
-        return self._is_role_admin(request) and (obj is None or not obj.is_superuser)
+        return has_user_admin_access(request.user) and (obj is None or not obj.is_superuser)
 
     def has_add_permission(self, request):
         return request.user.is_superuser and super().has_add_permission(request)
@@ -57,7 +49,7 @@ class RoleUserAdmin(UserAdmin):
 
     def change_view(self, request, object_id, form_url="", extra_context=None):
         if not request.user.is_superuser:
-            if not self._is_role_admin(request):
+            if not has_user_admin_access(request.user):
                 self._deny_admin_operation(request, Role.ADMIN.value)
             try:
                 edits_superuser = User.objects.filter(pk=object_id, is_superuser=True).exists()

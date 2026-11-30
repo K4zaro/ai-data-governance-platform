@@ -429,3 +429,30 @@ class AuditLogAdminTests(TestCase):
         self.assertEqual(self.client.get(add_url).status_code, 403)
         self.assertEqual(self.client.post(delete_url).status_code, 403)
         self.assertEqual(AuditLog.objects.count(), 1)
+
+    def test_admin_displays_utc_in_list_and_detail_during_winter_and_summer(self):
+        self.client.force_login(self.superuser)
+        model_admin = admin.site._registry[AuditLog]
+        self.assertIn("display_ts_utc", model_admin.list_display)
+        self.assertIn("display_ts_utc", model_admin.readonly_fields)
+
+        for month, warsaw_hour in ((1, 13), (7, 14)):
+            with self.subTest(month=month), timezone.override("Europe/Warsaw"):
+                entry = AuditLog.objects.create(
+                    actor=self.superuser,
+                    ts_utc=datetime(2026, month, 15, 12, 34, 56, tzinfo=dt_timezone.utc),
+                    action=AuditAction.ROLE_CHANGED,
+                    object_type="User",
+                    object_id=str(self.superuser.pk),
+                )
+                expected_utc = f"2026-{month:02d}-15 12:34:56 UTC"
+                local_time = f"2026-{month:02d}-15 {warsaw_hour}:34:56"
+
+                for url in (
+                    reverse("admin:audit_auditlog_changelist"),
+                    reverse("admin:audit_auditlog_change", args=[entry.pk]),
+                ):
+                    with self.subTest(url=url):
+                        response = self.client.get(url)
+                        self.assertContains(response, expected_utc)
+                        self.assertNotContains(response, local_time)

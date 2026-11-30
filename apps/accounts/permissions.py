@@ -28,6 +28,16 @@ def has_any_role(user, *roles):
     return user.groups.filter(name__in=names).exists()
 
 
+def has_user_admin_access(user):
+    """Match the Django admin's staff requirement and the ADMIN role policy."""
+    return (
+        user.is_authenticated
+        and user.is_active
+        and user.is_staff
+        and has_any_role(user, Role.ADMIN)
+    )
+
+
 def _check_role_access(request, roles, login_url):
     names = _role_names(roles)
     if not request.user.is_authenticated:
