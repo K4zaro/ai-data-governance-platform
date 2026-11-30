@@ -1,8 +1,9 @@
 {% extends 'base.html' %}
+{% load i18n %}
 
-{% block title %}Strona główna | Data Governance{% endblock %}
+{% block title %}{% trans "Strona główna" %} | Data Governance{% endblock %}
 
 {% block content %}
-<h2>Strona główna</h2>
-<p>Witaj, {{ user.username }}.</p>
+<h1 class="h3 mb-3">{% trans "Strona główna" %}</h1>
+<p>{% blocktrans with username=user.username %}Witaj, {{ username }}.{% endblocktrans %}</p>
 {% endblock %}

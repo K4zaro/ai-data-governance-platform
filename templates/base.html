@@ -1,28 +1,55 @@
+{% load static i18n %}
 <!doctype html>
 <html lang="pl">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% block title %}Data Governance{% endblock %}</title>
-    <style>
-        body { font-family: system-ui, sans-serif; max-width: 48rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.5; }
-        header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-        label { display: block; margin-top: 1rem; }
-        input { display: block; box-sizing: border-box; width: 100%; max-width: 24rem; padding: .5rem; }
-        button { margin-top: 1rem; padding: .5rem 1rem; cursor: pointer; }
-        .error { color: #9b1c1c; }
-    </style>
+    <title>{% block title %}{% trans "Data Governance" %}{% endblock %}</title>
+    <link rel="stylesheet" href="{% static 'vendor/bootstrap/css/bootstrap.min.css' %}">
+    <script defer src="{% static 'vendor/bootstrap/js/bootstrap.bundle.min.js' %}"></script>
+    <script defer src="{% static 'vendor/htmx/htmx.min.js' %}"></script>
 </head>
 <body>
+    <a class="visually-hidden-focusable position-absolute top-0 start-0 bg-white p-2" href="#main-content">{% trans "Przejdź do treści" %}</a>
     <header>
-        <h1>Data Governance</h1>
         {% if user.is_authenticated %}
-            <form method="post" action="{% url 'logout' %}">
-                {% csrf_token %}
-                <button type="submit">Wyloguj</button>
-            </form>
+            <nav class="navbar navbar-expand-lg bg-body-tertiary border-bottom" aria-label="{% trans 'Nawigacja główna' %}">
+                <div class="container">
+                    <a class="navbar-brand" href="{% url 'home' %}">Data Governance</a>
+                    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#main-navigation" aria-controls="main-navigation" aria-expanded="false" aria-label="{% trans 'Pokaż nawigację' %}">
+                        <span class="navbar-toggler-icon"></span>
+                    </button>
+                    <div class="collapse navbar-collapse" id="main-navigation">
+                        <ul class="navbar-nav me-auto mb-2 mb-lg-0">
+                            <li class="nav-item"><a class="nav-link{% if request.resolver_match.url_name == 'home' %} active{% endif %}" href="{% url 'home' %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}>{% trans "Strona główna" %}</a></li>
+                            {% if show_user_admin_link %}
+                                {% url 'admin:auth_user_changelist' as user_admin_url %}
+                                {% if user_admin_url %}<li class="nav-item"><a class="nav-link" href="{{ user_admin_url }}">{% trans "Użytkownicy i role" %}</a></li>{% endif %}
+                            {% endif %}
+                        </ul>
+                        <span class="navbar-text me-lg-3">{{ user.username }}</span>
+                        <form method="post" action="{% url 'logout' %}">
+                            {% csrf_token %}
+                            <button class="btn btn-outline-secondary" type="submit">{% trans "Wyloguj" %}</button>
+                        </form>
+                    </div>
+                </div>
+            </nav>
+        {% else %}
+            <div class="border-bottom bg-body-tertiary py-3">
+                <div class="container fw-semibold">Data Governance</div>
+            </div>
         {% endif %}
     </header>
-    <main>{% block content %}{% endblock %}</main>
+    <main id="main-content" class="container py-4">
+        {% if messages %}
+            <div aria-live="polite">
+                {% for message in messages %}
+                    <div class="alert {% if message.level == DEFAULT_MESSAGE_LEVELS.ERROR %}alert-danger{% else %}alert-{{ message.tags|default:'info' }}{% endif %}" role="{% if message.level == DEFAULT_MESSAGE_LEVELS.ERROR %}alert{% else %}status{% endif %}">{{ message }}</div>
+                {% endfor %}
+            </div>
+        {% endif %}
+        {% block content %}{% endblock %}
+    </main>
 </body>
 </html>
