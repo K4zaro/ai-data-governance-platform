@@ -357,7 +357,7 @@ Jako uczestnik procesu chcę zobaczyć pełną historię decyzji wniosku.
 | Audyt | US-501…503 |
 | Platforma | US-001…003 |
 
-**Definition of Done dla historyjki:** kod + testy wyprowadzone z kryteriów akceptacji + zaktualizowany `spec.md` (jeśli zmieniono wymaganie) + przegląd w PR + działa w `docker compose up`.
+**Definition of Done dla historyjki:** zob. [Working Agreement](team/working-agreement.md#definition-of-done-zadanie-z-kodem)
 
 ---
 
