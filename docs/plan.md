@@ -65,8 +65,8 @@ erDiagram
 |---|---|
 | datasets | id (UUID), name, description, tags, status (DRAFT/ACTIVE/ARCHIVED), refresh_sla_days |
 | dataset_assignments | dataset_id, user_id, role (OWNER/STEWARD); unikalna trójka dataset+user+role |
-| dataset_versions | dataset_id, version_no, file_path, row_count, contains_pii, processing_status, uploaded_by |
-| dataset_columns | version_id, name, dtype, classification, detected_type, classified_by (AUTO/MANUAL) |
+| dataset_versions | dataset_id, version_no, file_path, row_count, contains_pii, processing_status, processing_error (przyczyna błędu przetwarzania; puste, gdy brak błędu), uploaded_by |
+| dataset_columns | version_id, name, dtype, classification (PUBLIC/INTERNAL/PII/SENSITIVE; NULL = jeszcze nie sklasyfikowano), detected_type, classified_by (AUTO/MANUAL; NULL = jeszcze nie sklasyfikowano) |
 | quality_rules | dataset_id, dimension, kind (RANGE/REGEX/ALLOWED_VALUES/CROSS_COLUMN), columns, params (JSONB) |
 | quality_assessments | version_id, 5 wymiarów (NULL = nieoceniony), dqs, column_details (JSONB) |
 | access_requests | dataset_version_id, requester_id, ai_project_name, purpose, valid_until, state |
