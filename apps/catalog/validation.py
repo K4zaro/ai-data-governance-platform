@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import codecs
 import csv
+import io
 import itertools
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -61,7 +62,9 @@ def _iter_text_lines(uploaded_file) -> Iterator[str]:
                 raise ValidationError(
                     "Plik jest uszkodzony lub nie jest plikiem tekstowym.", code="corrupted"
                 )
-            lines = (pending + decoder.decode(chunk)).splitlines(keepends=True)
+            # newline="" dzieli tylko po \n, \r\n i \r (tak jak csv); splitlines() ciąłby
+            # też po \x0b, \x0c, \x85, U+2028 i U+2029, które csv traktuje jak zwykły tekst
+            lines = list(io.StringIO(pending + decoder.decode(chunk), newline=""))
             # ostatnia linia kawałka może być niepełna - dołączymy ją do następnego kawałka
             pending = lines.pop() if lines and not lines[-1].endswith(("\n", "\r")) else ""
             yield from lines
