@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import codecs
 import csv
-import io
+import itertools
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from django.conf import settings
@@ -10,7 +11,6 @@ from django.core.exceptions import ValidationError
 
 ALLOWED_EXTENSION = ".csv"
 ALLOWED_DELIMITERS = (",", ";")
-SAMPLE_ROWS = 1000
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,7 @@ def validate_dataset_csv(uploaded_file) -> CsvFileInfo:
     """Sprawdza plik CSV przed zapisem. Przy błędzie rzuca ValidationError z komunikatem po polsku.
 
     Używane przy rejestracji zbioru (IAP-9) i przy wgrywaniu nowej wersji (IAP-10).
+    Cały plik jest czytany strumieniowo (kodowanie UTF-8 i liczba kolumn w każdym wierszu).
     """
     name = (getattr(uploaded_file, "name", "") or "").lower()
     if not name.endswith(ALLOWED_EXTENSION):
@@ -39,83 +40,75 @@ def validate_dataset_csv(uploaded_file) -> CsvFileInfo:
             f"Plik jest za duży: limit to {max_bytes // (1024 * 1024)} MB.", code="too_large"
         )
 
-    sample, truncated = _read_sample(uploaded_file)
-    rows = _parse_rows(sample, truncated)
-    return _check_structure(rows)
+    try:
+        return _check_structure(_iter_text_lines(uploaded_file))
+    except csv.Error:
+        raise ValidationError("Plik CSV jest uszkodzony.", code="corrupted") from None
+    finally:
+        uploaded_file.seek(0)
 
 
-def _read_sample(uploaded_file) -> tuple[str, bool]:
-    """Zwraca (początek pliku jako tekst, czy plik jest dłuższy niż ta próbka).
+def _iter_text_lines(uploaded_file) -> Iterator[str]:
+    """Zwraca kolejne linie pliku (z zachowanymi końcami linii), czytając go w kawałkach.
 
     Przy okazji sprawdza cały plik pod kątem UTF-8 i znaków NUL.
     """
     decoder = codecs.getincrementaldecoder("utf-8-sig")()
-    sample = ""
-    truncated = False
+    pending = ""
     try:
-        for index, chunk in enumerate(uploaded_file.chunks()):
+        for chunk in uploaded_file.chunks():
             if b"\x00" in chunk:
                 raise ValidationError(
                     "Plik jest uszkodzony lub nie jest plikiem tekstowym.", code="corrupted"
                 )
-            text = decoder.decode(chunk)
-            if index == 0:
-                sample = text
-            else:
-                truncated = True
-        decoder.decode(b"", final=True)
+            lines = (pending + decoder.decode(chunk)).splitlines(keepends=True)
+            # ostatnia linia kawałka może być niepełna - dołączymy ją do następnego kawałka
+            pending = lines.pop() if lines and not lines[-1].endswith(("\n", "\r")) else ""
+            yield from lines
+        pending += decoder.decode(b"", final=True)
     except UnicodeDecodeError:
         raise ValidationError(
             "Plik musi być zapisany w kodowaniu UTF-8.", code="bad_encoding"
         ) from None
-    finally:
-        uploaded_file.seek(0)
-    return sample, truncated
+    if pending:
+        yield pending
 
 
-def _parse_rows(sample: str, truncated: bool) -> dict[str, list[list[str]]]:
-    parsed: dict[str, list[list[str]]] = {}
-    for delimiter in ALLOWED_DELIMITERS:
-        reader = csv.reader(io.StringIO(sample, newline=""), delimiter=delimiter)
-        rows: list[list[str]] = []
-        try:
-            for row in reader:
-                if row:  # pomijamy puste linie
-                    rows.append(row)
-                if len(rows) > SAMPLE_ROWS:
-                    break
-        except csv.Error:
-            raise ValidationError("Plik CSV jest uszkodzony.", code="corrupted") from None
-        if truncated and rows:
-            rows.pop()  # ostatni wiersz próbki mógł zostać ucięty
-        parsed[delimiter] = rows
-    return parsed
-
-
-def _check_structure(parsed: dict[str, list[list[str]]]) -> CsvFileInfo:
-    delimiter = max(ALLOWED_DELIMITERS, key=lambda d: len(parsed[d][0]) if parsed[d] else 0)
-    rows = parsed[delimiter]
-
-    if not rows:
+def _check_structure(lines: Iterator[str]) -> CsvFileInfo:
+    header_line = next((line for line in lines if line.strip()), None)
+    if header_line is None:
         raise ValidationError("Plik jest pusty.", code="empty")
-    header = rows[0]
+
+    # separator wykrywamy z nagłówka: wygrywa ten, który daje więcej kolumn
+    delimiter = max(
+        ALLOWED_DELIMITERS,
+        key=lambda d: len(next(csv.reader([header_line], delimiter=d), [])),
+    )
+    reader = csv.reader(itertools.chain([header_line], lines), delimiter=delimiter)
+    header = next(reader)
     if len(header) < 2:
         raise ValidationError(
-            "Nie rozpoznano separatora: dozwolone są przecinek (,) i średnik (;).",
+            "Plik musi mieć co najmniej dwie kolumny oddzielone przecinkiem (,) "
+            "lub średnikiem (;).",
             code="bad_delimiter",
         )
-    if len(rows) < 2:
-        raise ValidationError(
-            "Plik nie zawiera wierszy danych (jest tylko nagłówek).", code="empty"
-        )
-    for number, row in enumerate(rows[1:], start=2):
-        if len(row) != len(header):
-            raise ValidationError(
-                f"Plik jest uszkodzony: wiersz {number} ma {len(row)} kolumn, "
-                f"a nagłówek {len(header)}.",
-                code="corrupted",
-            )
     columns = [name.strip() for name in header]
     if any(not name for name in columns):
         raise ValidationError("Nagłówek zawiera pustą nazwę kolumny.", code="corrupted")
+
+    data_rows = 0
+    for row in reader:
+        if not row:  # pomijamy puste linie
+            continue
+        data_rows += 1
+        if len(row) != len(header):
+            raise ValidationError(
+                f"Plik jest uszkodzony: wiersz {reader.line_num} ma {len(row)} kolumn, "
+                f"a nagłówek {len(header)}.",
+                code="corrupted",
+            )
+    if data_rows == 0:
+        raise ValidationError(
+            "Plik nie zawiera wierszy danych (jest tylko nagłówek).", code="empty"
+        )
     return CsvFileInfo(delimiter=delimiter, columns=columns)
