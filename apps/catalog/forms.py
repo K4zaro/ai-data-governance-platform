@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 from django import forms
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 
+from apps.accounts.roles import Role
+
+from .models import DatasetAssignment
 from .validation import ALLOWED_EXTENSION, validate_dataset_csv
 
 MAX_TAGS = 20
@@ -54,3 +58,31 @@ class DatasetUploadForm(forms.Form):
         uploaded_file = self.cleaned_data["file"]
         validate_dataset_csv(uploaded_file)  # rzuca ValidationError z komunikatem po polsku
         return uploaded_file
+
+
+class AssignmentForm(forms.Form):
+    user = forms.ModelChoiceField(
+        label="Osoba",
+        queryset=get_user_model().objects.none(),
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    role = forms.ChoiceField(
+        label="Rola przy zbiorze",
+        choices=DatasetAssignment.Role.choices,
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Tylko aktywne konta z rolą Właściciela lub Stewarda; dopasowanie roli
+        # do grupy sprawdza serwis assign_user.
+        self.fields["user"].queryset = (
+            get_user_model()
+            .objects.filter(
+                is_active=True,
+                groups__name__in=[Role.DATA_OWNER.value, Role.DATA_STEWARD.value],
+            )
+            .distinct()
+            .order_by("username")
+        )
+        self.fields["user"].label_from_instance = lambda u: u.username
