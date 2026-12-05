@@ -3,8 +3,11 @@ import logging
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
+from django.core.paginator import Paginator
+from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.vary import vary_on_headers
 
 from apps.accounts.permissions import role_required
 from apps.accounts.roles import Role
@@ -24,6 +27,32 @@ from .assignments import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+DATASET_PAGE_SIZE = 10
+
+
+@login_required
+@require_GET
+@vary_on_headers("HX-Request")
+def dataset_list(request):
+    query = request.GET.get("q", "").strip()
+    datasets = Dataset.objects.all()
+    if query:
+        datasets = datasets.filter(
+            Q(name__icontains=query)
+            | Q(description__icontains=query)
+            | Q(tags__contains=[query.lower()])
+        )
+    datasets = datasets.order_by("name", "pk")
+    page_obj = Paginator(datasets, DATASET_PAGE_SIZE).get_page(request.GET.get("page"))
+    context = {"page_obj": page_obj, "query": query}
+    template = (
+        "catalog/_dataset_results.html"
+        if request.headers.get("HX-Request") == "true"
+        else "catalog/dataset_list.html"
+    )
+    return render(request, template, context)
 
 
 def _require_manager(request, dataset):

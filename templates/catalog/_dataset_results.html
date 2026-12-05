@@ -1,0 +1,39 @@
+{% load i18n %}
+<div id="dataset-results" aria-live="polite">
+    <h2 class="h5 mb-3">{% blocktrans count count=page_obj.paginator.count %}Wynik: {{ count }}{% plural %}Wyniki: {{ count }}{% endblocktrans %}</h2>
+    {% if page_obj.object_list %}
+        <ul class="list-group mb-4">
+            {% for dataset in page_obj %}
+                <li class="list-group-item">
+                    <div class="d-flex flex-wrap justify-content-between gap-2">
+                        <h3 class="h6 mb-1"><a href="{% url 'catalog:dataset_assignments' dataset.pk %}">{{ dataset.name }}</a></h3>
+                        <span class="badge text-bg-secondary">{{ dataset.get_status_display }}</span>
+                    </div>
+                    {% if dataset.description %}<p class="mb-2">{{ dataset.description }}</p>{% endif %}
+                    {% for tag in dataset.tags %}<span class="badge text-bg-light border me-1">{{ tag }}</span>{% endfor %}
+                </li>
+            {% endfor %}
+        </ul>
+        {% if page_obj.has_other_pages %}
+            <nav aria-label="{% trans 'Strony katalogu' %}">
+                <ul class="pagination">
+                    {% if page_obj.has_previous %}
+                        <li class="page-item"><a class="page-link" href="{% url 'catalog:dataset_list' %}?q={{ query|urlencode }}&amp;page={{ page_obj.previous_page_number }}" hx-get="{% url 'catalog:dataset_list' %}?q={{ query|urlencode }}&amp;page={{ page_obj.previous_page_number }}" hx-target="#dataset-results" hx-swap="outerHTML" hx-push-url="true">{% trans "Poprzednia" %}</a></li>
+                    {% endif %}
+                    <li class="page-item active" aria-current="page"><span class="page-link">{{ page_obj.number }} / {{ page_obj.paginator.num_pages }}</span></li>
+                    {% if page_obj.has_next %}
+                        <li class="page-item"><a class="page-link" href="{% url 'catalog:dataset_list' %}?q={{ query|urlencode }}&amp;page={{ page_obj.next_page_number }}" hx-get="{% url 'catalog:dataset_list' %}?q={{ query|urlencode }}&amp;page={{ page_obj.next_page_number }}" hx-target="#dataset-results" hx-swap="outerHTML" hx-push-url="true">{% trans "Następna" %}</a></li>
+                    {% endif %}
+                </ul>
+            </nav>
+        {% endif %}
+    {% else %}
+        <p class="alert alert-info" role="status">
+            {% if query %}
+                {% trans "Nie znaleziono zbiorów pasujących do wyszukiwania." %}
+            {% else %}
+                {% trans "Katalog jest pusty. Nie dodano jeszcze żadnych zbiorów." %}
+            {% endif %}
+        </p>
+    {% endif %}
+</div>
