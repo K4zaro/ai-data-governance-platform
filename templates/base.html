@@ -22,6 +22,10 @@
                     <div class="collapse navbar-collapse" id="main-navigation">
                         <ul class="navbar-nav me-auto mb-2 mb-lg-0">
                             <li class="nav-item"><a class="nav-link{% if request.resolver_match.url_name == 'home' %} active{% endif %}" href="{% url 'home' %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}>{% trans "Strona główna" %}</a></li>
+                            {% if show_dataset_upload_link %}
+                                {% url 'catalog:dataset_upload' as dataset_upload_url %}
+                                {% if dataset_upload_url %}<li class="nav-item"><a class="nav-link{% if request.resolver_match.url_name == 'dataset_upload' %} active{% endif %}" href="{{ dataset_upload_url }}"{% if request.resolver_match.url_name == 'dataset_upload' %} aria-current="page"{% endif %}>{% trans "Dodaj zbiór" %}</a></li>{% endif %}
+                            {% endif %}
                             {% if show_user_admin_link %}
                                 {% url 'admin:auth_user_changelist' as user_admin_url %}
                                 {% if user_admin_url %}<li class="nav-item"><a class="nav-link" href="{{ user_admin_url }}">{% trans "Użytkownicy i role" %}</a></li>{% endif %}
