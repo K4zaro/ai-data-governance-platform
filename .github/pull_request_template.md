@@ -15,7 +15,7 @@
 - [ ] Migracje działają na czystej bazie (jeśli dotyczy)
 - [ ] Aplikacja działa w `docker compose up`
 - [ ] Nowe widoki mają sprawdzone uprawnienia ról (jeśli dotyczy)
-- [ ] Dokumentacja i `spec.md` są aktualne (jeśli zmieniła się funkcja)
+- [ ] Dokumentacja w Confluence jest aktualna (jeśli zmieniła się funkcja)
 
 ### Reviewer
 - [ ] Kryteria akceptacji sprawdzone przez osobę inną niż autor
