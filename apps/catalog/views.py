@@ -42,7 +42,7 @@ def dataset_list(request):
         datasets = datasets.filter(
             Q(name__icontains=query)
             | Q(description__icontains=query)
-            | Q(tags__icontains=query)
+            | Q(tags__contains=[query.lower()])
         )
     datasets = datasets.order_by("name", "pk")
     page_obj = Paginator(datasets, DATASET_PAGE_SIZE).get_page(request.GET.get("page"))

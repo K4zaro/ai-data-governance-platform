@@ -24,7 +24,7 @@ class DatasetListTests(TestCase):
             name="Telemetria", description="Dane z czujników MIASTA", tags=["iot"]
         )
         cls.recruitment = Dataset.objects.create(
-            name="Rekrutacja", description="Profile kandydatów", tags=["PRACA", "HR"]
+            name="Rekrutacja", description="Profile kandydatów", tags=["praca", "hr"]
         )
         cls.url = reverse("catalog:dataset_list")
 
@@ -60,6 +60,37 @@ class DatasetListTests(TestCase):
     def test_searches_tag_case_insensitively(self):
         response = self.client.get(self.url, {"q": "praCA"})
         self.assertEqual(self.result_ids(response), {self.recruitment.pk})
+
+    def test_uppercase_phrase_matches_lowercase_tag(self):
+        tagged = Dataset.objects.create(name="Archiwum", tags=["kredyty", "ryzyko"])
+
+        response = self.client.get(self.url, {"q": "KREDYTY"})
+
+        self.assertIn(tagged.pk, self.result_ids(response))
+
+    def test_json_punctuation_and_boundary_between_tags_do_not_match(self):
+        tagged = Dataset.objects.create(name="Archiwum", tags=["kredyty", "ryzyko"])
+
+        for phrase in ('"', '[', 'ty", "ry'):
+            with self.subTest(phrase=phrase):
+                response = self.client.get(self.url, {"q": phrase})
+                self.assertNotIn(tagged.pk, self.result_ids(response))
+
+    def test_tag_prefix_does_not_match_whole_tag(self):
+        tagged = Dataset.objects.create(name="Archiwum", tags=["kredyty"])
+
+        response = self.client.get(self.url, {"q": "kred"})
+
+        self.assertNotIn(tagged.pk, self.result_ids(response))
+
+    def test_dataset_name_links_to_existing_dataset_page(self):
+        response = self.client.get(self.url)
+        detail_url = reverse("catalog:dataset_assignments", args=[self.credit.pk])
+
+        self.assertContains(response, f'<a href="{detail_url}">{self.credit.name}</a>')
+        detail_response = self.client.get(detail_url)
+        self.assertEqual(detail_response.status_code, 200)
+        self.assertEqual(detail_response.context["dataset"].pk, self.credit.pk)
 
     def test_no_results_shows_message(self):
         response = self.client.get(self.url, {"q": "nieistniejacy"})
