@@ -9,7 +9,11 @@
 
 <p>
     {% if can_upload_version %}
-        <a class="btn btn-outline-primary" href="{% url 'catalog:dataset_new_version' dataset.pk %}">{% trans "Wgraj nową wersję" %}</a>
+        {% if accepts_new_versions %}
+            <a class="btn btn-outline-primary" href="{% url 'catalog:dataset_new_version' dataset.pk %}">{% trans "Wgraj nową wersję" %}</a>
+        {% else %}
+            <span class="text-body-secondary small">{% trans "Zbiór jest zarchiwizowany – nowe wersje nie są przyjmowane." %}</span>
+        {% endif %}
     {% endif %}
     <a class="btn btn-link" href="{% url 'catalog:dataset_assignments' dataset.pk %}">{% trans "Wróć do zbioru" %}</a>
 </p>
