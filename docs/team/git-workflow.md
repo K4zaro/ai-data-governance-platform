@@ -6,7 +6,7 @@
 - Sposób merge'a: zwykły merge. Po merge usuwamy gałąź.
 - `main` aktualizujemy z `develop` na koniec sprintu.
 - Nie używamy `git push --force` na wspólnych gałęziach (historia jest potrzebna do importu).
-- Dokumentacja (`docs/`) leży w repozytorium obok kodu: `spec.md`, `plan.md`, `tasks.md`, `docs/adr/`.
+- Dokumentacja projektowa jest w Confluence (przestrzeń IAP). W `docs/` zostają pliki ADR i zasady pracy z kodem.
 - Sekretów nie commitujemy; `.env` jest poza repo, wzór w `.env.example`.
 - Prowadzący jest dodany do repozytorium. Na koniec semestru repo jest importowane lub archiwizowane z pełną historią.
 

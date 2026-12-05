@@ -1,3 +1,5 @@
+> **Zastąpione.** Aktualna wersja: [Wymagania funkcjonalne](https://devtools.wi.pb.edu.pl/confluence/pages/viewpage.action?pageId=69698244) i [niefunkcjonalne](https://devtools.wi.pb.edu.pl/confluence/pages/viewpage.action?pageId=69698246) w Confluence. Plik zostaje jako archiwum i nie jest aktualizowany ([decyzja](https://devtools.wi.pb.edu.pl/confluence/pages/viewpage.action?pageId=69700510)).
+
 # spec.md: Platforma oceny i zarządzania jakością danych (Data Governance & AI Act)
 
 | | |

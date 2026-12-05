@@ -14,8 +14,8 @@ Platforma webowa do oceny jakości i zarządzania zgodnością zbiorów danych u
 
 ## Linki
 
-- Jira: [link]
-- Confluence: [link]
+- Jira: [tablica IAP](https://devtools.wi.pb.edu.pl/jira/secure/RapidBoard.jspa?rapidView=505)
+- Confluence: [przestrzeń IAP](https://devtools.wi.pb.edu.pl/confluence/display/IAP)
 - Teams: [kanał]
 
 ## Stos technologiczny
@@ -42,15 +42,25 @@ Aplikacja oparta jest na Django i podzielona na sześć modułów:
 
 ## Dokumentacja
 
-- Specyfikacja (CO i DLACZEGO): [docs/spec.md](docs/spec.md)
-- Plan (JAK): [docs/plan.md](docs/plan.md)
-- Zadania (KROKI): [docs/tasks.md](docs/tasks.md)
-- Wizja i zakres: [docs/product/vision-and-scope.md](docs/product/vision-and-scope.md)
-- Wymagania: [docs/requirements/](docs/requirements/)
-- Decyzje architektoniczne: [docs/adr/](docs/adr/)
-- Organizacja pracy: [docs/team/](docs/team/)
-- Sprinty: [docs/sprints/](docs/sprints/)
-- DPIA: [docs/dpia.md](docs/dpia.md)
+Źródłem prawdy dla dokumentacji projektowej jest **Confluence** ([decyzja](https://devtools.wi.pb.edu.pl/confluence/pages/viewpage.action?pageId=69700510)). Zmiany wprowadzamy najpierw w Confluence, potem w Jirze, potem w kodzie.
+
+- Wymagania funkcjonalne: [Confluence](https://devtools.wi.pb.edu.pl/confluence/pages/viewpage.action?pageId=69698244)
+- Wymagania niefunkcjonalne: [Confluence](https://devtools.wi.pb.edu.pl/confluence/pages/viewpage.action?pageId=69698246)
+- Reguły wyliczania jakości: [Confluence](https://devtools.wi.pb.edu.pl/confluence/pages/viewpage.action?pageId=69698248)
+- Architektura i stos: [Confluence](https://devtools.wi.pb.edu.pl/confluence/pages/viewpage.action?pageId=69698250)
+- Model danych: [Confluence](https://devtools.wi.pb.edu.pl/confluence/pages/viewpage.action?pageId=69698574)
+- Decyzje architektoniczne (ADR): [Confluence](https://devtools.wi.pb.edu.pl/confluence/pages/viewpage.action?pageId=69698262), pliki źródłowe w [docs/adr/](docs/adr/)
+- Plan sprintów i Definition of Done: [Confluence](https://devtools.wi.pb.edu.pl/confluence/pages/viewpage.action?pageId=69698568)
+- Zadania: [Jira](https://devtools.wi.pb.edu.pl/jira/secure/RapidBoard.jspa?rapidView=505)
+
+W repozytorium zostają dokumenty potrzebne do pracy z kodem:
+
+- Zasady pracy z gitem: [docs/team/git-workflow.md](docs/team/git-workflow.md)
+- Szablon pull requesta: [.github/pull_request_template.md](.github/pull_request_template.md)
+
+Do przeniesienia do Confluence (IAP-57), do tego czasu w repozytorium: [Working Agreement](docs/team/working-agreement.md), [role](docs/team/roles-and-responsibilities.md), [wizja i zakres](docs/product/vision-and-scope.md), [DPIA](docs/dpia.md).
+
+Zastąpione przez Confluence i Jirę (archiwum, nie aktualizujemy): [docs/spec.md](docs/spec.md), [docs/plan.md](docs/plan.md), [docs/tasks.md](docs/tasks.md), [docs/requirements/](docs/requirements/), [docs/sprints/](docs/sprints/).
 
 ## Jak uruchomić
 

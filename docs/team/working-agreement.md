@@ -22,7 +22,7 @@
 - Migracje działają na czystej bazie.
 - Aplikacja działa w `docker compose up`.
 - Nowe widoki mają sprawdzone uprawnienia ról.
-- Dokumentacja i `spec.md` są aktualne, jeśli zmieniła się funkcja.
+- Dokumentacja w Confluence jest aktualna, jeśli zmieniła się funkcja.
 - Wszystkie sub-taski są Done (niepotrzebne usunięte z komentarzem w story).
 - Story przechodzi na Done dopiero po merge'u do `develop`.
 
@@ -39,4 +39,4 @@
 - AI generuje szkice; **konkretna osoba je czyta, poprawia i odpowiada za nie na review**.
 - Każdy ADR i każda historyjka ma autora.
 - Treści prawne (AI Act, RODO) weryfikujemy w źródłach, a nie w odpowiedziach modelu.
-- Zmiana wymagań: najpierw PR do `docs/spec.md`, potem plan i zadania.
+- Zmiana wymagań: najpierw Confluence, potem Jira, potem kod.

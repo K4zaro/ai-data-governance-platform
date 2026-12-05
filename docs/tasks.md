@@ -1,3 +1,5 @@
+> **Zastąpione.** Aktualna wersja: [tablica IAP w Jirze](https://devtools.wi.pb.edu.pl/jira/secure/RapidBoard.jspa?rapidView=505) i [Plan Sprintów](https://devtools.wi.pb.edu.pl/confluence/pages/viewpage.action?pageId=69698568) w Confluence. Plik zostaje jako archiwum i nie jest aktualizowany ([decyzja](https://devtools.wi.pb.edu.pl/confluence/pages/viewpage.action?pageId=69700510)).
+
 # tasks.md: KROKI
 
 **Status:** Propozycja v0.1. SP wyceniamy zespołowo (Planning Poker).

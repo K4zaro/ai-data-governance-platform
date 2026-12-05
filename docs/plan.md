@@ -1,3 +1,5 @@
+> **Zastąpione.** Aktualna wersja: [Architektura](https://devtools.wi.pb.edu.pl/confluence/pages/viewpage.action?pageId=69698250), [Model danych](https://devtools.wi.pb.edu.pl/confluence/pages/viewpage.action?pageId=69698574) i [Rejestr ADR](https://devtools.wi.pb.edu.pl/confluence/pages/viewpage.action?pageId=69698262) w Confluence. Plik zostaje jako archiwum i nie jest aktualizowany ([decyzja](https://devtools.wi.pb.edu.pl/confluence/pages/viewpage.action?pageId=69700510)).
+
 # plan.md: JAK budujemy
 
 **Status:** Propozycja v0.1 · **Powiązane:** `spec.md`, `tasks.md`, `docs/adr/`
