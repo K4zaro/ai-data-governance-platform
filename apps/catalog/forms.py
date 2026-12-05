@@ -13,8 +13,32 @@ MAX_TAGS = 20
 MAX_TAG_LENGTH = 50
 
 
-class DatasetUploadForm(forms.Form):
+class _CsvFileForm(forms.Form):
+    """Pole z plikiem CSV i jego walidacja (IAP-47); wspólne dla rejestracji i nowej wersji."""
+
+    file = forms.FileField(
+        label="Plik CSV",
+        allow_empty_file=True,  # pusty plik odrzuca validate_dataset_csv, z naszym komunikatem
+        help_text="Plik .csv w kodowaniu UTF-8, z nagłówkiem; separator: przecinek lub średnik.",
+        widget=forms.ClearableFileInput(
+            attrs={"class": "form-control", "accept": ALLOWED_EXTENSION}
+        ),
+    )
+
+    def clean_file(self):
+        uploaded_file = self.cleaned_data["file"]
+        validate_dataset_csv(uploaded_file)  # rzuca ValidationError z komunikatem po polsku
+        return uploaded_file
+
+
+class NewVersionForm(_CsvFileForm):
+    """Formularz wgrania nowej wersji istniejącego zbioru (IAP-50)."""
+
+
+class DatasetUploadForm(_CsvFileForm):
     """Formularz rejestracji zbioru danych (IAP-46)."""
+
+    field_order = ["name", "description", "tags", "file"]
 
     name = forms.CharField(
         label="Nazwa zbioru",
@@ -33,14 +57,6 @@ class DatasetUploadForm(forms.Form):
         help_text="Opcjonalnie, oddzielone przecinkami (np. kredyty, 2026).",
         widget=forms.TextInput(attrs={"class": "form-control"}),
     )
-    file = forms.FileField(
-        label="Plik CSV",
-        allow_empty_file=True,  # pusty plik odrzuca validate_dataset_csv, z naszym komunikatem
-        help_text="Plik .csv w kodowaniu UTF-8, z nagłówkiem; separator: przecinek lub średnik.",
-        widget=forms.ClearableFileInput(
-            attrs={"class": "form-control", "accept": ALLOWED_EXTENSION}
-        ),
-    )
 
     def clean_tags(self) -> list[str]:
         tags: list[str] = []
@@ -54,10 +70,6 @@ class DatasetUploadForm(forms.Form):
             raise ValidationError(f"Pojedynczy tag może mieć najwyżej {MAX_TAG_LENGTH} znaków.")
         return tags
 
-    def clean_file(self):
-        uploaded_file = self.cleaned_data["file"]
-        validate_dataset_csv(uploaded_file)  # rzuca ValidationError z komunikatem po polsku
-        return uploaded_file
 
 
 class AssignmentForm(forms.Form):

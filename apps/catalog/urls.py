@@ -14,4 +14,10 @@ urlpatterns = [
         name="assignment_remove",
     ),
     path("zbiory/<uuid:pk>/aktywuj/", views.dataset_activate, name="dataset_activate"),
+    path("zbiory/<uuid:pk>/wersje/", views.dataset_versions, name="dataset_versions"),
+    path(
+        "zbiory/<uuid:pk>/wersje/nowa/",
+        views.dataset_new_version,
+        name="dataset_new_version",
+    ),
 ]

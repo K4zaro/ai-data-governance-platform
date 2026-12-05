@@ -1,4 +1,4 @@
-"""Rejestracja zbioru danych (IAP-48, część FR-1.1 / IAP-9).
+"""Rejestracja zbioru danych (IAP-48, FR-1.1 / IAP-9) i nowych wersji (IAP-50, FR-1.2 / IAP-10).
 
 Funkcje stąd woła widok rejestracji (IAP-46) po tym, jak:
   * rola użytkownika została sprawdzona (DATA_OWNER),
@@ -13,6 +13,7 @@ from typing import Any, Iterable
 
 from django.core.files.base import File
 from django.db import transaction
+from django.db.models import Max
 from django.http import HttpRequest
 
 from apps.audit.models import AuditAction
@@ -78,6 +79,58 @@ def register_dataset(
                     "dataset_id": str(dataset.pk),
                     "version_no": FIRST_VERSION_NO,
                     "status": dataset.status,
+                },
+            )
+            transaction.on_commit(partial(_enqueue_profiling, version.pk))
+    except Exception:
+        _discard_file(file_key)
+        raise
+    return version
+
+
+def can_upload_version(user: Any, dataset: Dataset) -> bool:
+    """Nową wersję może wgrać tylko Owner przypisany do tego zbioru (bez wyjątków dla adminów)."""
+    if not user.is_authenticated or not user.is_active:
+        return False
+    return dataset.assignments.filter(user=user, role=DatasetAssignment.Role.OWNER).exists()
+
+
+def register_new_version(
+    *,
+    user: Any,
+    dataset: Dataset,
+    uploaded_file: File,
+    request: HttpRequest | None = None,
+) -> DatasetVersion:
+    """Dodaje kolejną wersję istniejącego zbioru (numer = największy dotychczasowy + 1).
+
+    Starsze wersje i ich pliki nie są zmieniane ani usuwane. Wpis DATASET_VERSION_CREATED
+    w audit logu powstaje w tej samej transakcji, a profilowanie jest zlecane dopiero po jej
+    zatwierdzeniu. Jeśli zapis do bazy się nie uda, nowy plik jest usuwany, a błąd leci dalej.
+    Uprawnienia (``can_upload_version``) i walidację pliku sprawdza wywołujący.
+    """
+    file_key = save_dataset_file(uploaded_file, filename=getattr(uploaded_file, "name", None))
+    try:
+        with transaction.atomic():
+            # Blokada wiersza zbioru: dwa równoległe wgrania nie dostaną tego samego numeru.
+            locked = Dataset.objects.select_for_update().get(pk=dataset.pk)
+            last_no = locked.versions.aggregate(last=Max("version_no"))["last"] or 0
+            version = DatasetVersion.objects.create(
+                dataset=locked,
+                version_no=last_no + 1,
+                file_path=file_key,
+                uploaded_by=user,
+            )
+            log_audit_event(
+                action=AuditAction.DATASET_VERSION_CREATED,
+                object_type="dataset",
+                object_id=locked.pk,
+                actor=user,
+                request=request,
+                after={
+                    "dataset_id": str(locked.pk),
+                    "version_id": version.pk,
+                    "version_no": version.version_no,
                 },
             )
             transaction.on_commit(partial(_enqueue_profiling, version.pk))
