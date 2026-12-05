@@ -5,6 +5,7 @@ from . import views
 app_name = "catalog"
 
 urlpatterns = [
+    path("zbiory/", views.dataset_list, name="dataset_list"),
     path("zbiory/<uuid:pk>/przypisania/", views.dataset_assignments, name="dataset_assignments"),
     path("zbiory/<uuid:pk>/przypisania/dodaj/", views.assignment_add, name="assignment_add"),
     path(

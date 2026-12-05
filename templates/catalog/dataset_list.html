@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{% trans "Katalog zbiorów" %} | Data Governance{% endblock %}
+
+{% block content %}
+<h1 class="h3 mb-4">{% trans "Katalog zbiorów" %}</h1>
+
+<form method="get" action="{% url 'catalog:dataset_list' %}"
+      hx-get="{% url 'catalog:dataset_list' %}"
+      hx-trigger="input delay:300ms, submit"
+      hx-target="#dataset-results" hx-swap="outerHTML" hx-push-url="true"
+      class="row g-2 align-items-end mb-4" role="search">
+    <div class="col-12 col-md-8">
+        <label class="form-label" for="dataset-query">{% trans "Szukaj po nazwie, opisie lub tagu" %}</label>
+        <input class="form-control" id="dataset-query" type="search" name="q" value="{{ query }}" aria-controls="dataset-results">
+    </div>
+    <div class="col-12 col-md-auto">
+        <button class="btn btn-primary" type="submit">{% trans "Szukaj" %}</button>
+    </div>
+</form>
+
+{% include 'catalog/_dataset_results.html' %}
+{% endblock %}
