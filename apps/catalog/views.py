@@ -13,7 +13,13 @@ from apps.audit.services import log_audit_event
 
 from .forms import AssignmentForm, DatasetUploadForm, NewVersionForm
 from .models import Dataset, DatasetAssignment
-from .services import can_upload_version, register_dataset, register_new_version
+from .services import (
+    ARCHIVED_MESSAGE,
+    accepts_new_versions,
+    can_upload_version,
+    register_dataset,
+    register_new_version,
+)
 from .assignments import (
     CatalogRuleError,
     activate_dataset,
@@ -51,6 +57,7 @@ def dataset_assignments(request, pk):
         "missing": [DatasetAssignment.Role(r).label for r in missing_roles(dataset)],
         "can_manage": can_manage,
         "can_upload_version": can_upload_version(request.user, dataset),
+        "accepts_new_versions": accepts_new_versions(dataset),
         "form": AssignmentForm() if can_manage else None,
     }
     return render(request, "catalog/dataset_assignments.html", context)
@@ -159,6 +166,9 @@ def dataset_new_version(request, pk):
     """Wgranie nowej wersji istniejącego zbioru (FR-1.2). Dostęp: Owner przypisany do zbioru."""
     dataset = get_object_or_404(Dataset, pk=pk)
     _require_version_uploader(request, dataset)
+    if not accepts_new_versions(dataset):
+        messages.error(request, ARCHIVED_MESSAGE)
+        return redirect("catalog:dataset_versions", pk=dataset.pk)
     if request.method == "POST":
         form = NewVersionForm(request.POST, request.FILES)
         if form.is_valid():
@@ -169,6 +179,9 @@ def dataset_new_version(request, pk):
                     uploaded_file=form.cleaned_data["file"],
                     request=request,
                 )
+            except CatalogRuleError as exc:
+                messages.error(request, str(exc))
+                return redirect("catalog:dataset_versions", pk=dataset.pk)
             except Exception:
                 logger.exception("Wgranie nowej wersji zbioru nie powiodło się.")
                 form.add_error(
@@ -204,5 +217,6 @@ def dataset_versions(request, pk):
         "versions": versions,
         "latest_version_no": versions[0].version_no if versions else None,
         "can_upload_version": can_upload_version(request.user, dataset),
+        "accepts_new_versions": accepts_new_versions(dataset),
     }
     return render(request, "catalog/dataset_versions.html", context)
