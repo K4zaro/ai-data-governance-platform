@@ -1,0 +1,140 @@
+"""Profil kolumn pliku CSV (IAP-70 / IAP-71): liczba wierszy oraz nazwa i typ każdej kolumny.
+
+Moduł nie zna bazy ani Celery: dostaje otwarty plik binarny i zwraca ``CsvProfile``.
+Zwracany profil zawiera wyłącznie metadane (nazwy kolumn, typy, liczbę wierszy), nigdy
+wartości komórek (NFR-1). Klasyfikacja PII/SENSITIVE jest poza zakresem (IAP-11).
+"""
+from __future__ import annotations
+
+import csv
+import warnings
+from dataclasses import dataclass, field
+from typing import IO
+
+import pandas as pd
+
+# Typy logiczne zapisywane w DatasetColumn.dtype (niezależne od wewnętrznych typów pandas).
+DTYPE_INTEGER = "integer"
+DTYPE_FLOAT = "float"
+DTYPE_BOOLEAN = "boolean"
+DTYPE_DATETIME = "datetime"
+DTYPE_STRING = "string"
+DTYPE_EMPTY = "empty"  # kolumna bez żadnej niepustej wartości
+
+CSV_ENCODING = "utf-8-sig"  # UTF-8, opcjonalny BOM (pliki z Excela)
+CANDIDATE_DELIMITERS = ",;\t|"
+DEFAULT_DELIMITER = ","
+SNIFF_SAMPLE_BYTES = 64 * 1024
+MAX_COLUMN_NAME_LENGTH = 255  # DatasetColumn.name
+
+# Zgodnie z regułą kompletności: puste = NULL, NaN, pusty ciąg (+ typowe zapisy braku).
+MISSING_TOKENS = frozenset({"", "nan", "null", "none", "na", "n/a"})
+BOOLEAN_TOKENS = frozenset({"true", "false"})
+INTEGER_PATTERN = r"[+-]?\d+"
+FLOAT_PATTERN = r"[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?"
+
+
+class ProfilingError(Exception):
+    """Błąd profilowania z komunikatem bezpiecznym do zapisu w bazie (bez wartości z pliku)."""
+
+
+@dataclass(frozen=True)
+class ColumnProfile:
+    name: str
+    dtype: str
+
+
+@dataclass(frozen=True)
+class CsvProfile:
+    row_count: int
+    columns: list[ColumnProfile] = field(default_factory=list)
+
+
+def profile_csv(stream: IO[bytes]) -> CsvProfile:
+    """Czyta plik CSV i zwraca liczbę wierszy oraz typ każdej kolumny.
+
+    Rzuca ``ProfilingError`` z ogólnym komunikatem, gdy pliku nie da się odczytać.
+    Komunikaty wyjątków pandas nie są przekazywane dalej, bo mogą zawierać fragmenty danych.
+    """
+    delimiter = _sniff_delimiter(stream)
+    _rewind(stream)
+    try:
+        frame = pd.read_csv(
+            stream,
+            sep=delimiter,
+            encoding=CSV_ENCODING,
+            dtype=str,
+            keep_default_na=False,
+            na_filter=False,
+            skipinitialspace=False,
+        )
+    except pd.errors.EmptyDataError as exc:
+        raise ProfilingError("Plik jest pusty albo nie zawiera wiersza nagłówka.") from exc
+    except pd.errors.ParserError as exc:
+        raise ProfilingError(
+            "Nie udało się odczytać pliku CSV: wiersze mają różną liczbę kolumn."
+        ) from exc
+    except UnicodeDecodeError as exc:
+        raise ProfilingError("Plik nie jest zakodowany w UTF-8.") from exc
+
+    if frame.shape[1] == 0:
+        raise ProfilingError("Plik nie zawiera żadnej kolumny.")
+
+    columns = [
+        ColumnProfile(name=_clean_column_name(name), dtype=infer_dtype(frame[name]))
+        for name in frame.columns
+    ]
+    return CsvProfile(row_count=int(frame.shape[0]), columns=columns)
+
+
+def infer_dtype(values: pd.Series) -> str:
+    """Wyznacza typ logiczny kolumny na podstawie jej wartości tekstowych."""
+    text = values.astype(str).str.strip()
+    present = text[~text.str.lower().isin(MISSING_TOKENS)]
+    if present.empty:
+        return DTYPE_EMPTY
+    if present.str.lower().isin(BOOLEAN_TOKENS).all():
+        return DTYPE_BOOLEAN
+    if present.str.fullmatch(INTEGER_PATTERN).all():
+        return DTYPE_INTEGER
+    if present.str.fullmatch(FLOAT_PATTERN).all():
+        return DTYPE_FLOAT
+    if _looks_like_datetime(present):
+        return DTYPE_DATETIME
+    return DTYPE_STRING
+
+
+def _looks_like_datetime(present: pd.Series) -> bool:
+    # Tylko daty ISO 8601 (np. 2026-11-30, 2026-11-30T12:00:00); bez zgadywania formatów.
+    if not present.str.match(r"\d{4}-\d{2}-\d{2}").all():
+        return False
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        parsed = pd.to_datetime(present, errors="coerce", format="ISO8601")
+    return bool(parsed.notna().all())
+
+
+def _sniff_delimiter(stream: IO[bytes]) -> str:
+    sample_bytes = stream.read(SNIFF_SAMPLE_BYTES)
+    if isinstance(sample_bytes, str):  # ochronnie; storage otwiera pliki binarnie
+        sample = sample_bytes
+    else:
+        # errors="ignore" tylko dla próbki: ucięty znak wielobajtowy na końcu nie jest błędem.
+        sample = sample_bytes.decode(CSV_ENCODING, errors="ignore")
+    header_and_some_rows = "\n".join(sample.splitlines()[:50])
+    if not header_and_some_rows.strip():
+        return DEFAULT_DELIMITER
+    try:
+        return csv.Sniffer().sniff(header_and_some_rows, delimiters=CANDIDATE_DELIMITERS).delimiter
+    except csv.Error:
+        return DEFAULT_DELIMITER
+
+
+def _rewind(stream: IO[bytes]) -> None:
+    seek = getattr(stream, "seek", None)
+    if callable(seek):
+        seek(0)
+
+
+def _clean_column_name(name: object) -> str:
+    return str(name).strip()[:MAX_COLUMN_NAME_LENGTH]
