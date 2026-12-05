@@ -6,6 +6,7 @@ app_name = "catalog"
 
 urlpatterns = [
     path("zbiory/", views.dataset_list, name="dataset_list"),
+    path("zbiory/dodaj/", views.dataset_upload, name="dataset_upload"),
     path("zbiory/<uuid:pk>/przypisania/", views.dataset_assignments, name="dataset_assignments"),
     path("zbiory/<uuid:pk>/przypisania/dodaj/", views.assignment_add, name="assignment_add"),
     path(
@@ -14,4 +15,10 @@ urlpatterns = [
         name="assignment_remove",
     ),
     path("zbiory/<uuid:pk>/aktywuj/", views.dataset_activate, name="dataset_activate"),
+    path("zbiory/<uuid:pk>/wersje/", views.dataset_versions, name="dataset_versions"),
+    path(
+        "zbiory/<uuid:pk>/wersje/nowa/",
+        views.dataset_new_version,
+        name="dataset_new_version",
+    ),
 ]

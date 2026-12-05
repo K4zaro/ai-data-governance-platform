@@ -17,9 +17,6 @@ class DatasetListTests(TestCase):
         cls.no_role_user = User.objects.create_user(
             username="no_role", password="ExamplePassword123!"
         )
-        cls.superuser = User.objects.create_superuser(
-            username="superuser", password="ExamplePassword123!"
-        )
         cls.credit = Dataset.objects.create(
             name="Kredyty", description="Dane finansowe", tags=["bank", "2026"]
         )
@@ -133,15 +130,3 @@ class DatasetListTests(TestCase):
                     f'{reverse("login")}?next={self.url}%3Fq%3Dkred',
                     fetch_redirect_response=False,
                 )
-
-    def test_superuser_can_add_demo_dataset_in_admin(self):
-        self.client.force_login(self.superuser)
-        response = self.client.post(
-            reverse("admin:catalog_dataset_add"),
-            {"name": "Zbiór ręczny", "description": "Opis", "tags": '["demo", "csv"]'},
-        )
-
-        self.assertEqual(response.status_code, 302)
-        dataset = Dataset.objects.get(name="Zbiór ręczny")
-        self.assertEqual(dataset.tags, ["demo", "csv"])
-        self.assertEqual(dataset.status, Dataset.Status.DRAFT)

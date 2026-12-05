@@ -1,0 +1,18 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{% trans "Nowa wersja" %} – {{ dataset.name }} | Data Governance{% endblock %}
+
+{% block content %}
+<h1 class="h3 mb-1">{% trans "Nowa wersja zbioru" %}</h1>
+<p class="text-body-secondary mb-4">
+    {{ dataset.name }}{% if current_version_no %} &middot; {% trans "aktualna wersja" %}: {{ current_version_no }}{% endif %}
+</p>
+
+<form method="post" enctype="multipart/form-data" class="col-lg-8" novalidate>
+    {% csrf_token %}
+    {% include 'catalog/_form_fields.html' %}
+    <button class="btn btn-primary" type="submit">{% trans "Wgraj wersję" %}</button>
+    <a class="btn btn-link" href="{% url 'catalog:dataset_assignments' dataset.pk %}">{% trans "Anuluj" %}</a>
+</form>
+{% endblock %}

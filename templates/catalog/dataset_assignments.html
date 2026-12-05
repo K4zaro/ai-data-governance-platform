@@ -9,6 +9,13 @@
     {% trans "Status" %}: <span class="badge text-bg-{% if dataset.status == 'ACTIVE' %}success{% else %}secondary{% endif %}">{{ dataset.get_status_display }}</span>
 </p>
 
+<p>
+    <a class="btn btn-outline-secondary" href="{% url 'catalog:dataset_versions' dataset.pk %}">{% trans "Historia wersji" %}</a>
+    {% if can_upload_version %}
+        <a class="btn btn-outline-primary" href="{% url 'catalog:dataset_new_version' dataset.pk %}">{% trans "Wgraj nową wersję" %}</a>
+    {% endif %}
+</p>
+
 <h2 class="h5">{% trans "Właściciele i Stewardzi" %}</h2>
 
 {% if missing %}
