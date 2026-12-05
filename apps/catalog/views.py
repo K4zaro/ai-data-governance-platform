@@ -4,7 +4,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import get_object_or_404, redirect, render
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
 from apps.accounts.permissions import role_required
 from apps.accounts.roles import Role
@@ -181,7 +181,7 @@ def dataset_new_version(request, pk):
                     f"Wgrano wersję {version.version_no} zbioru „{dataset.name}”. "
                     "Profilowanie kolumn zostało zlecone.",
                 )
-                return redirect("catalog:dataset_assignments", pk=dataset.pk)
+                return redirect("catalog:dataset_versions", pk=dataset.pk)
     else:
         form = NewVersionForm()
     current = dataset.versions.order_by("-version_no").first()
@@ -191,3 +191,18 @@ def dataset_new_version(request, pk):
         "current_version_no": current.version_no if current else None,
     }
     return render(request, "catalog/dataset_new_version.html", context)
+
+
+@login_required
+@require_GET
+def dataset_versions(request, pk):
+    """Historia wersji zbioru (FR-1.2): numer, autor i data. Tylko do odczytu."""
+    dataset = get_object_or_404(Dataset, pk=pk)
+    versions = list(dataset.versions.select_related("uploaded_by").order_by("-version_no"))
+    context = {
+        "dataset": dataset,
+        "versions": versions,
+        "latest_version_no": versions[0].version_no if versions else None,
+        "can_upload_version": can_upload_version(request.user, dataset),
+    }
+    return render(request, "catalog/dataset_versions.html", context)
