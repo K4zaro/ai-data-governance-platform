@@ -7,19 +7,88 @@ from __future__ import annotations
 import logging
 
 from celery import shared_task
+from django.db import transaction
+
+from apps.catalog.models import DatasetColumn, DatasetVersion
+from apps.catalog.profiling import ProfilingError, profile_csv
+from apps.catalog.storage import open_dataset_file
 
 logger = logging.getLogger(__name__)
 
+Status = DatasetVersion.ProcessingStatus
+
+FILE_MISSING_ERROR = "Plik zbioru nie istnieje w magazynie."
+UNEXPECTED_ERROR = "Nieoczekiwany błąd przetwarzania pliku ({error_type})."
+
 
 @shared_task
-def profile_dataset_version(version_id: int) -> None:
-    """Profilowanie kolumn wersji zbioru (SZKIELET).
+def profile_dataset_version(version_id: int) -> str | None:
+    """Profiluje wersję zbioru: zapisuje liczbę wierszy oraz kolumny (nazwa, typ).
 
-    IAP-48 tylko zleca to zadanie po zapisie zbioru. Właściwe profilowanie (wykrywanie
-    typów i danych osobowych, tworzenie ``DatasetColumn``) jest w zakresie IAP-11 i to
-    ono podmieni treść tej funkcji. Do tego czasu wersja zostaje w stanie PENDING.
+    Statusy (IAP-72): PENDING -> RUNNING -> DONE albo FAILED.
+      * DONE: ``row_count`` i ``DatasetColumn`` zapisane w jednej transakcji.
+      * FAILED: zapisana przyczyna w ``processing_error``; żadnych kolumn ani ``row_count``
+        (brak częściowego wyniku).
+    Zadanie uruchamia się tylko dla wersji w stanie PENDING, więc ponowne dostarczenie
+    tej samej wiadomości przez brokera niczego nie nadpisze. Do bazy i logów trafiają
+    wyłącznie identyfikatory, liczby, nazwy kolumn i typy, nigdy wartości z pliku.
+    Klasyfikacja PII/SENSITIVE to IAP-11.
+
+    Zwraca końcowy status albo ``None``, gdy zadanie zostało pominięte.
     """
-    logger.info(
-        "Zlecono profilowanie wersji zbioru id=%s (szkielet, właściwa logika w IAP-11).",
-        version_id,
+    started = DatasetVersion.objects.filter(pk=version_id, processing_status=Status.PENDING).update(
+        processing_status=Status.RUNNING, processing_error=""
     )
+    if not started:
+        logger.warning(
+            "Pominięto profilowanie wersji zbioru id=%s: wersja nie istnieje albo nie jest w stanie PENDING.",
+            version_id,
+        )
+        return None
+
+    logger.info("Profilowanie wersji zbioru id=%s: RUNNING.", version_id)
+    try:
+        version = DatasetVersion.objects.get(pk=version_id)
+        with open_dataset_file(version.file_path, mode="rb") as stream:
+            profile = profile_csv(stream)
+        with transaction.atomic():
+            DatasetColumn.objects.filter(version_id=version_id).delete()
+            DatasetColumn.objects.bulk_create(
+                DatasetColumn(version_id=version_id, name=column.name, dtype=column.dtype)
+                for column in profile.columns
+            )
+            DatasetVersion.objects.filter(pk=version_id).update(
+                processing_status=Status.DONE,
+                row_count=profile.row_count,
+                processing_error="",
+            )
+    except ProfilingError as exc:
+        return _mark_failed(version_id, str(exc))
+    except FileNotFoundError:
+        return _mark_failed(version_id, FILE_MISSING_ERROR)
+    except Exception as exc:  # noqa: BLE001 - każdy błąd kończy się statusem FAILED
+        return _mark_failed(version_id, UNEXPECTED_ERROR.format(error_type=type(exc).__name__))
+
+    logger.info(
+        "Profilowanie wersji zbioru id=%s: DONE (wiersze=%s, kolumny=%s).",
+        version_id,
+        profile.row_count,
+        len(profile.columns),
+    )
+    return Status.DONE
+
+
+def _mark_failed(version_id: int, reason: str) -> str:
+    """Zapisuje FAILED z przyczyną i usuwa ewentualny częściowy wynik.
+
+    Celowo bez ``exc_info``: treść wyjątku i traceback mogą zawierać wartości z pliku.
+    """
+    with transaction.atomic():
+        DatasetColumn.objects.filter(version_id=version_id).delete()
+        DatasetVersion.objects.filter(pk=version_id).update(
+            processing_status=Status.FAILED,
+            row_count=None,
+            processing_error=reason,
+        )
+    logger.error("Profilowanie wersji zbioru id=%s: FAILED (%s).", version_id, reason)
+    return Status.FAILED

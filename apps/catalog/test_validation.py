@@ -40,6 +40,25 @@ class ValidateDatasetCsvTests(SimpleTestCase):
         info = validate_dataset_csv(upload(b'a,b\n1,"linia 1\nlinia 2"\n'))
         self.assertEqual(info.columns, ["a", "b"])
 
+    def test_unicode_line_separators_in_unquoted_field_are_plain_text(self) -> None:
+        for char in ("\u2028", "\u2029", "\x0b", "\x0c", "\x85"):
+            with self.subTest(char=repr(char)):
+                content = f"a,b\n1,x{char}y\n2,z\n".encode()
+                info = validate_dataset_csv(upload(content))
+                self.assertEqual(info.columns, ["a", "b"])
+
+    def test_unicode_line_separator_in_quoted_field_is_accepted(self) -> None:
+        content = 'a,b\n1,"x\u2028y"\n2,z\n'.encode()
+        self.assertEqual(validate_dataset_csv(upload(content)).columns, ["a", "b"])
+
+    def test_lone_carriage_return_line_endings_are_accepted(self) -> None:
+        info = validate_dataset_csv(upload(b"a,b\r1,2\r3,4\r"))
+        self.assertEqual(info.columns, ["a", "b"])
+
+    def test_wrong_row_is_still_found_with_lone_carriage_returns(self) -> None:
+        error = self.assertRejected(upload(b"a,b\r1,2\r3\r"), "corrupted")
+        self.assertIn("wiersz 3", error.message)
+
     def test_file_position_is_reset(self) -> None:
         f = upload(b"a,b\n1,2\n")
         validate_dataset_csv(f)
@@ -110,6 +129,15 @@ class LargeFileTests(SimpleTestCase):
         info = validate_dataset_csv(self.make_file(body))
         self.assertEqual(info.delimiter, ";")
         self.assertEqual(info.columns, ["id", "nazwa"])
+
+    def test_unicode_separator_on_chunk_boundary_is_plain_text(self) -> None:
+        # U+2028 w polach rozrzuconych po całym pliku, także na granicach fragmentów 64 KB
+        body = b"id;opis\n" + b"".join(
+            f"{i};tekst\u2028z\u2029przerwą {i}\n".encode() for i in range(20000)
+        )
+        self.assertGreater(len(body), 3 * 64 * 1024)
+        info = validate_dataset_csv(self.make_file(body))
+        self.assertEqual(info.columns, ["id", "opis"])
 
     def test_wrong_row_after_first_64kb_is_rejected(self) -> None:
         good = b"id;nazwa\n" + self.valid_rows(20000)

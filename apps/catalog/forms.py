@@ -61,7 +61,7 @@ class DatasetUploadForm(_CsvFileForm):
     def clean_tags(self) -> list[str]:
         tags: list[str] = []
         for raw in self.cleaned_data["tags"].split(","):
-            tag = raw.strip()
+            tag = raw.strip().lower()  # „Kredyty” i „kredyty” to ten sam tag
             if tag and tag not in tags:
                 tags.append(tag)
         if len(tags) > MAX_TAGS:

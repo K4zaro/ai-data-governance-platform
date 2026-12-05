@@ -92,6 +92,21 @@ class DatasetUploadViewTests(TestCase):
         self.assertContains(response, 'enctype="multipart/form-data"')
         self.assertContains(response, "Dodaj zbiór")
 
+    def test_menu_link_is_shown_only_to_data_owner(self) -> None:
+        for role in Role:
+            user = self._user(f"user_{role.name.lower()}", role)
+            self.client.force_login(user)
+            with self.subTest(role=role.name):
+                response = self.client.get(reverse("home"))
+                if role is Role.DATA_OWNER:
+                    self.assertContains(response, f'href="{self.url}"')
+                else:
+                    self.assertNotContains(response, f'href="{self.url}"')
+        self.assertFalse(AuditLog.objects.filter(action=AuditAction.ACCESS_DENIED).exists())
+
+    def test_menu_link_is_not_shown_to_anonymous_user(self) -> None:
+        self.assertNotContains(self.client.get(reverse("login")), f'href="{self.url}"')
+
     def test_other_roles_get_403_and_cannot_register(self) -> None:
         for role in Role:
             if role is Role.DATA_OWNER:
@@ -199,6 +214,13 @@ class DatasetUploadViewTests(TestCase):
         self._post(tags=" a, b ,a,, c ")
 
         self.assertEqual(Dataset.objects.get().tags, ["a", "b", "c"])
+
+    def test_tags_are_lowercased_and_deduplicated_ignoring_case(self) -> None:
+        self.client.force_login(self.owner)
+
+        self._post(tags="Kredyty, kredyty, KREDYTY, Ryzyko")
+
+        self.assertEqual(Dataset.objects.get().tags, ["kredyty", "ryzyko"])
 
     def test_description_and_tags_are_optional(self) -> None:
         self.client.force_login(self.owner)
