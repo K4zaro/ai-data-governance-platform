@@ -9,22 +9,7 @@
 <form method="post" enctype="multipart/form-data" class="col-lg-8" novalidate>
     {% csrf_token %}
 
-    {% if form.non_field_errors %}
-        <div class="alert alert-danger" role="alert">
-            {% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}
-        </div>
-    {% endif %}
-
-    {% for field in form %}
-        <div class="mb-3">
-            <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <span aria-hidden="true">*</span>{% endif %}</label>
-            {{ field }}
-            {% if field.help_text %}<div class="form-text" id="{{ field.id_for_label }}-help">{{ field.help_text }}</div>{% endif %}
-            {% for error in field.errors %}
-                <div class="text-danger small mt-1" role="alert">{{ error }}</div>
-            {% endfor %}
-        </div>
-    {% endfor %}
+    {% include 'catalog/_form_fields.html' %}
 
     <button class="btn btn-primary" type="submit">{% trans "Zarejestruj zbiór" %}</button>
     <a class="btn btn-link" href="{% url 'home' %}">{% trans "Anuluj" %}</a>

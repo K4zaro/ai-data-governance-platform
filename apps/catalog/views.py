@@ -11,9 +11,9 @@ from apps.accounts.roles import Role
 from apps.audit.models import AuditAction
 from apps.audit.services import log_audit_event
 
-from .forms import AssignmentForm, DatasetUploadForm
+from .forms import AssignmentForm, DatasetUploadForm, NewVersionForm
 from .models import Dataset, DatasetAssignment
-from .services import register_dataset
+from .services import can_upload_version, register_dataset, register_new_version
 from .assignments import (
     CatalogRuleError,
     activate_dataset,
@@ -50,6 +50,7 @@ def dataset_assignments(request, pk):
         "stewards": [a for a in assignments if a.role == DatasetAssignment.Role.STEWARD],
         "missing": [DatasetAssignment.Role(r).label for r in missing_roles(dataset)],
         "can_manage": can_manage,
+        "can_upload_version": can_upload_version(request.user, dataset),
         "form": AssignmentForm() if can_manage else None,
     }
     return render(request, "catalog/dataset_assignments.html", context)
@@ -138,3 +139,55 @@ def dataset_upload(request):
     else:
         form = DatasetUploadForm()
     return render(request, "catalog/dataset_upload.html", {"form": form})
+
+
+def _require_version_uploader(request, dataset):
+    if can_upload_version(request.user, dataset):
+        return
+    log_audit_event(
+        action=AuditAction.ACCESS_DENIED,
+        object_type="dataset",
+        object_id=dataset.pk,
+        request=request,
+        after={"required": "dataset OWNER"},
+    )
+    raise PermissionDenied("Nową wersję może wgrać tylko Właściciel przypisany do tego zbioru.")
+
+
+@login_required
+def dataset_new_version(request, pk):
+    """Wgranie nowej wersji istniejącego zbioru (FR-1.2). Dostęp: Owner przypisany do zbioru."""
+    dataset = get_object_or_404(Dataset, pk=pk)
+    _require_version_uploader(request, dataset)
+    if request.method == "POST":
+        form = NewVersionForm(request.POST, request.FILES)
+        if form.is_valid():
+            try:
+                version = register_new_version(
+                    user=request.user,
+                    dataset=dataset,
+                    uploaded_file=form.cleaned_data["file"],
+                    request=request,
+                )
+            except Exception:
+                logger.exception("Wgranie nowej wersji zbioru nie powiodło się.")
+                form.add_error(
+                    None,
+                    "Nie udało się zapisać wersji. Spróbuj ponownie lub skontaktuj się z administratorem.",
+                )
+            else:
+                messages.success(
+                    request,
+                    f"Wgrano wersję {version.version_no} zbioru „{dataset.name}”. "
+                    "Profilowanie kolumn zostało zlecone.",
+                )
+                return redirect("catalog:dataset_assignments", pk=dataset.pk)
+    else:
+        form = NewVersionForm()
+    current = dataset.versions.order_by("-version_no").first()
+    context = {
+        "dataset": dataset,
+        "form": form,
+        "current_version_no": current.version_no if current else None,
+    }
+    return render(request, "catalog/dataset_new_version.html", context)
