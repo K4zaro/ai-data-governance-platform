@@ -5,6 +5,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import Q
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_POST
 from django.views.decorators.vary import vary_on_headers
@@ -15,7 +16,7 @@ from apps.audit.models import AuditAction
 from apps.audit.services import log_audit_event
 
 from .forms import AssignmentForm, DatasetUploadForm, NewVersionForm
-from .models import Dataset, DatasetAssignment
+from .models import Dataset, DatasetAssignment, DatasetVersion
 from .services import can_upload_version, register_dataset, register_new_version
 from .assignments import (
     CatalogRuleError,
@@ -53,6 +54,43 @@ def dataset_list(request):
         else "catalog/dataset_list.html"
     )
     return render(request, template, context)
+
+
+def _selected_version(versions, requested):
+    """Wersja wskazana parametrem ``wersja``; bez parametru najnowsza."""
+    if requested is None:
+        return versions[0] if versions else None
+    try:
+        version_no = int(requested)
+    except ValueError:
+        raise Http404("Nie ma takiej wersji zbioru.") from None
+    for version in versions:
+        if version.version_no == version_no:
+            return version
+    raise Http404("Nie ma takiej wersji zbioru.")
+
+
+@login_required
+@require_GET
+def dataset_detail(request, pk):
+    """Karta zbioru (IAP-75): metadane, wersje i kolumny wybranej wersji.
+
+    Karta pokazuje tylko metadane i profil kolumn (nazwa, typ), nigdy wartości z pliku.
+    """
+    dataset = get_object_or_404(Dataset, pk=pk)
+    versions = list(dataset.versions.select_related("uploaded_by").order_by("-version_no"))
+    selected = _selected_version(versions, request.GET.get("wersja"))
+    columns = []
+    if selected is not None and selected.processing_status == DatasetVersion.ProcessingStatus.DONE:
+        columns = list(selected.columns.order_by("pk").only("name", "dtype"))
+    context = {
+        "dataset": dataset,
+        "versions": versions,
+        "selected": selected,
+        "columns": columns,
+        "can_upload_version": can_upload_version(request.user, dataset),
+    }
+    return render(request, "catalog/dataset_detail.html", context)
 
 
 def _require_manager(request, dataset):
