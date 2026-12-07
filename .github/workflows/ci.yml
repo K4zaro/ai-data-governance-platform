@@ -8,16 +8,14 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
-    # Credentials and signing keys defined below are public, predictable
-    # and intended exclusively for disposable CI environments.
-    # Never reuse them in development or production environments.
+    # Poniższe hasło i klucz są jawnymi wartościami testowymi dla jednorazowego środowiska CI.
+    # Nie używać ich lokalnie ani w środowisku produkcyjnym.
     services:
       postgres:
         image: postgres:16
         env:
           POSTGRES_DB: governance
           POSTGRES_USER: app_owner
-          # Public credentials for disposable CI environments only.
           POSTGRES_PASSWORD: "ci-only-${{ github.run_id }}-${{ github.run_attempt }}"
         ports: ["5432:5432"]
         options: >-
@@ -32,7 +30,6 @@ jobs:
       POSTGRES_DB: governance
       POSTGRES_USER: app_owner
 
-      # Public credentials and signing key for disposable CI environments only.
       POSTGRES_PASSWORD: "ci-only-${{ github.run_id }}-${{ github.run_attempt }}"
       DJANGO_SECRET_KEY: "ci-only-django-test-key-for-this-disposable-run-${{ github.run_id }}-${{ github.run_attempt }}"
 
