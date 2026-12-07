@@ -7,7 +7,9 @@ from __future__ import annotations
 import logging
 
 from celery import shared_task
+from celery.signals import worker_ready
 from django.db import transaction
+from django.utils import timezone
 
 from apps.catalog.models import DatasetColumn, DatasetVersion
 from apps.catalog.profiling import ColumnProfile, ProfilingError, profile_csv
@@ -40,7 +42,7 @@ def profile_dataset_version(version_id: int) -> str | None:
     Zwraca końcowy status albo ``None``, gdy zadanie zostało pominięte.
     """
     started = DatasetVersion.objects.filter(pk=version_id, processing_status=Status.PENDING).update(
-        processing_status=Status.RUNNING, processing_error=""
+        processing_status=Status.RUNNING, processing_error="", processing_started_at=timezone.now()
     )
     if not started:
         logger.warning(
@@ -110,3 +112,20 @@ def _mark_failed(version_id: int, reason: str) -> str:
         )
     logger.error("Profilowanie wersji zbioru id=%s: FAILED (%s).", version_id, reason)
     return Status.FAILED
+
+
+@worker_ready.connect
+def requeue_stuck_versions_on_worker_ready(sender=None, **kwargs) -> None:
+    """IAP-79: po starcie workera ponawia profilowanie wersji zawieszonych w PENDING/RUNNING.
+
+    Błąd (np. baza chwilowo niedostępna) jest tylko logowany - nie może zatrzymać workera.
+    """
+    from apps.catalog.recovery import requeue_stuck_versions
+
+    try:
+        requeue_stuck_versions()
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "Nie udało się ponowić profilowania zawieszonych wersji przy starcie workera (%s).",
+            type(exc).__name__,
+        )
