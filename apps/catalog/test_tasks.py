@@ -20,11 +20,11 @@ User = get_user_model()
 Status = DatasetVersion.ProcessingStatus
 
 # Syntetyczne wartości "wrażliwe" - nie mogą trafić ani do bazy, ani do logów.
-SECRET_VALUES = ("44051401359", "jan.kowalski@example.com", "Kowalski")
+SECRET_VALUES = ("44051401359", "02270803624", "jan.kowalski@example.com", "Kowalski")
 CSV_WITH_PII = (
     "id;nazwisko;pesel;email;dochód;data_wniosku\n"
     "1;Kowalski;44051401359;jan.kowalski@example.com;4500,50;2026-11-30\n"
-    "2;Nowak;02270803628;anna.nowak@example.com;;2026-12-01\n"
+    "2;Nowak;02270803624;anna.nowak@example.com;;2026-12-01\n"
 ).encode("utf-8")
 
 
@@ -101,12 +101,61 @@ class ProfileDatasetVersionTaskTests(TestCase):
             ],
         )
 
-    def test_columns_are_left_unclassified_for_iap_11(self) -> None:
+    # --- klasyfikacja (IAP-11) -------------------------------------------------------------
+
+    def test_every_column_is_classified_automatically(self) -> None:
         version = self._run(self._version())
 
-        self.assertTrue(version.columns.exists())
-        self.assertFalse(version.columns.exclude(classification=None).exists())
-        self.assertFalse(version.columns.exclude(classified_by=None).exists())
+        self.assertEqual(
+            list(
+                version.columns.order_by("id").values_list(
+                    "name", "classification", "detected_type", "classified_by"
+                )
+            ),
+            [
+                ("id", "INTERNAL", "", "AUTO"),
+                ("nazwisko", "PII", "LAST_NAME", "AUTO"),
+                ("pesel", "PII", "PESEL", "AUTO"),
+                ("email", "PII", "EMAIL", "AUTO"),
+                ("dochód", "INTERNAL", "", "AUTO"),
+                ("data_wniosku", "INTERNAL", "", "AUTO"),
+            ],
+        )
+
+    def test_detection_confidence_is_saved_only_for_value_detection(self) -> None:
+        version = self._run(self._version())
+        confidence = dict(version.columns.values_list("name", "detection_confidence"))
+
+        self.assertEqual(confidence["pesel"], 1.0)
+        self.assertEqual(confidence["email"], 1.0)
+        self.assertIsNone(confidence["nazwisko"])  # tylko po nazwie, brak detektora wartości
+        self.assertIsNone(confidence["id"])  # INTERNAL
+
+    def test_version_with_pii_column_has_contains_pii(self) -> None:
+        self.assertTrue(self._run(self._version()).contains_pii)
+
+    def test_version_with_sensitive_column_has_contains_pii(self) -> None:
+        content = "id,wyznanie\n1,brak\n2,brak\n".encode("utf-8")
+
+        version = self._run(self._version(content))
+
+        self.assertEqual(version.columns.get(name="wyznanie").classification, "SENSITIVE")
+        self.assertTrue(version.contains_pii)
+
+    def test_version_without_personal_data_has_no_contains_pii(self) -> None:
+        content = "id,temperatura,linia\n1,21.5,A\n2,22.0,B\n".encode("utf-8")
+
+        version = self._run(self._version(content))
+
+        self.assertEqual(set(version.columns.values_list("classification", flat=True)), {"INTERNAL"})
+        self.assertFalse(version.contains_pii)
+
+    def test_failure_clears_contains_pii(self) -> None:
+        version = self._version(b"", contains_pii=True)
+
+        version = self._run(version)
+
+        self.assertEqual(version.processing_status, Status.FAILED)
         self.assertFalse(version.contains_pii)
 
     def test_status_is_running_while_processing(self) -> None:
@@ -142,7 +191,13 @@ class ProfileDatasetVersionTaskTests(TestCase):
 
         stored = [version.processing_error, str(version.row_count)]
         for column in DatasetColumn.objects.filter(version=version):
-            stored += [column.name, column.dtype, column.detected_type]
+            stored += [
+                column.name,
+                column.dtype,
+                column.detected_type,
+                str(column.classification),
+                str(column.detection_confidence),
+            ]
         log_text = "\n".join(logs.output)
         for secret in SECRET_VALUES:
             with self.subTest(secret=secret):
