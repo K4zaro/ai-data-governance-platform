@@ -1,0 +1,329 @@
+"""Testy automatycznej klasyfikacji kolumn (IAP-11, FR-1.3).
+
+Wszystkie wartości są syntetyczne: PESEL-e mają poprawną albo celowo zepsutą cyfrę kontrolną,
+numery kont to przykładowe IBAN-y z dokumentacji bankowej.
+"""
+from __future__ import annotations
+
+import io
+import json
+import tempfile
+import time
+from pathlib import Path
+
+import pandas as pd
+from django.test import SimpleTestCase
+
+from apps.catalog.classification import (
+    CLASSIFICATION_INTERNAL,
+    CLASSIFICATION_PII,
+    CLASSIFICATION_SENSITIVE,
+    MATCH_THRESHOLD,
+    TYPE_BANK_ACCOUNT,
+    TYPE_EMAIL,
+    TYPE_NIP,
+    TYPE_PESEL,
+    TYPE_PHONE,
+    classify_column,
+    load_dictionaries,
+    name_tokens,
+)
+from apps.catalog.models import DatasetColumn
+from apps.catalog.profiling import profile_csv
+
+VALID_PESELS = ("44051401359", "02270803624", "90090515836", "85010112345")
+INVALID_PESELS = ("44051401358", "02270803628", "90090515830", "85010112340")
+VALID_NIPS = ("7877893282", "792-174-21-83", "096-79-29-086", "PL1003390752")
+INVALID_NIPS = ("7877893283", "792-174-21-84", "096-79-29-087", "PL1003390753")
+VALID_ACCOUNTS = ("PL61109010140000071219812874", "61 1090 1014 0000 0712 1981 2874")
+
+
+def _values(*values: str) -> pd.Series:
+    return pd.Series(list(values), dtype=str)
+
+
+def _classify(name: str, *values: str):
+    return classify_column(name, _values(*values))
+
+
+class PeselDetectorTests(SimpleTestCase):
+    def test_valid_pesels_are_pii(self) -> None:
+        result = _classify("kolumna_a", *VALID_PESELS)
+
+        self.assertEqual(result.classification, CLASSIFICATION_PII)
+        self.assertEqual(result.detected_type, TYPE_PESEL)
+        self.assertEqual(result.confidence, 1.0)
+
+    def test_wrong_checksum_is_not_pesel(self) -> None:
+        result = _classify("kolumna_a", *INVALID_PESELS)
+
+        self.assertEqual(result.classification, CLASSIFICATION_INTERNAL)
+        self.assertEqual(result.detected_type, "")
+
+    def test_non_ascii_digits_do_not_crash_and_are_not_pesel(self) -> None:
+        # Cyfry arabsko-indyjskie pasują do \d, ale nie są numerem PESEL.
+        result = _classify("kolumna_a", "٤٤٠٥١٤٠١٣٥٩")
+
+        self.assertEqual(result.classification, CLASSIFICATION_INTERNAL)
+
+
+class NipDetectorTests(SimpleTestCase):
+    def test_valid_nips_in_various_formats_are_pii(self) -> None:
+        result = _classify("kolumna_a", *VALID_NIPS)
+
+        self.assertEqual((result.classification, result.detected_type), (CLASSIFICATION_PII, TYPE_NIP))
+        self.assertEqual(result.confidence, 1.0)
+
+    def test_wrong_checksum_is_not_nip(self) -> None:
+        self.assertEqual(_classify("kolumna_a", *INVALID_NIPS).classification, CLASSIFICATION_INTERNAL)
+
+    def test_checksum_equal_to_ten_is_invalid(self) -> None:
+        # 123456789: suma ważona mod 11 = 10, więc żadna cyfra kontrolna nie jest poprawna.
+        self.assertEqual(
+            _classify("kolumna_a", *(f"123456789{d}" for d in range(10))).classification,
+            CLASSIFICATION_INTERNAL,
+        )
+
+    def test_nip_name_without_matching_values(self) -> None:
+        result = _classify("nip", "brak")
+
+        self.assertEqual((result.classification, result.detected_type), (CLASSIFICATION_PII, TYPE_NIP))
+        self.assertEqual(result.confidence, 0.0)
+
+
+class EmailDetectorTests(SimpleTestCase):
+    def test_emails_are_pii(self) -> None:
+        result = _classify("kontakt", "jan.kowalski@example.com", "a.nowak+test@firma.com.pl")
+
+        self.assertEqual((result.classification, result.detected_type), (CLASSIFICATION_PII, TYPE_EMAIL))
+
+    def test_text_with_at_sign_is_not_email(self) -> None:
+        result = _classify("uwagi", "spotkanie @ biuro", "cena@", "@firma.pl")
+
+        self.assertEqual(result.classification, CLASSIFICATION_INTERNAL)
+
+
+class PhoneDetectorTests(SimpleTestCase):
+    def test_formatted_phone_numbers_are_pii(self) -> None:
+        result = _classify("kontakt", "+48 600 100 200", "600-100-200", "0048600100200", "12 345 67 89")
+
+        self.assertEqual((result.classification, result.detected_type), (CLASSIFICATION_PII, TYPE_PHONE))
+
+    def test_bare_nine_digits_without_phone_name_are_not_phone(self) -> None:
+        # Gołe 9 cyfr to zwykle identyfikator (numer klienta, numer zamówienia).
+        result = _classify("numer_klienta", "600100200", "123456789")
+
+        self.assertEqual(result.classification, CLASSIFICATION_INTERNAL)
+
+    def test_bare_nine_digits_with_phone_name_are_phone_with_confidence(self) -> None:
+        result = _classify("telefon_kontaktowy", "600100200", "123456789")
+
+        self.assertEqual((result.classification, result.detected_type), (CLASSIFICATION_PII, TYPE_PHONE))
+        self.assertEqual(result.confidence, 1.0)
+
+    def test_wrong_digit_count_is_not_phone(self) -> None:
+        result = _classify("kontakt", "600-100-20", "600 100 200 1")
+
+        self.assertEqual(result.classification, CLASSIFICATION_INTERNAL)
+
+
+class BankAccountDetectorTests(SimpleTestCase):
+    def test_nrb_and_iban_are_pii(self) -> None:
+        result = _classify("kolumna_a", *VALID_ACCOUNTS)
+
+        self.assertEqual(
+            (result.classification, result.detected_type), (CLASSIFICATION_PII, TYPE_BANK_ACCOUNT)
+        )
+
+    def test_wrong_checksum_is_not_account(self) -> None:
+        result = _classify("kolumna_a", "PL61109010140000071219812875", "61109010140000071219812870")
+
+        self.assertEqual(result.classification, CLASSIFICATION_INTERNAL)
+
+
+class ThresholdTests(SimpleTestCase):
+    def test_threshold_is_80_percent(self) -> None:
+        self.assertEqual(MATCH_THRESHOLD, 0.8)
+
+    def test_exactly_threshold_is_enough(self) -> None:
+        result = _classify("kolumna_a", *VALID_PESELS, "brak")  # 4 z 5 = 80%
+
+        self.assertEqual(result.detected_type, TYPE_PESEL)
+        self.assertEqual(result.confidence, 0.8)
+
+    def test_below_threshold_is_not_enough(self) -> None:
+        result = _classify("kolumna_a", *VALID_PESELS[:3], "brak", "brak")  # 3 z 5 = 60%
+
+        self.assertEqual(result.classification, CLASSIFICATION_INTERNAL)
+
+    def test_values_are_compared_after_stripping_spaces(self) -> None:
+        result = _classify("kolumna_a", " 44051401359 ", "02270803624")
+
+        self.assertEqual(result.detected_type, TYPE_PESEL)
+
+
+class ColumnNameTests(SimpleTestCase):
+    def test_name_tokens_handle_case_polish_letters_and_separators(self) -> None:
+        cases = {
+            "Nazwisko": ("nazwisko",),
+            "imięNazwisko": ("imie", "nazwisko"),
+            "E-mail klienta": ("e", "mail", "klienta"),
+            "Wyznanie religijne": ("wyznanie", "religijne"),
+            "Łódź_ZDROWIE": ("lodz", "zdrowie"),
+        }
+        for name, expected in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(name_tokens(name), expected)
+
+    def test_pii_names_without_values_detector(self) -> None:
+        cases = {
+            "nazwisko": "LAST_NAME",
+            "firstName": "FIRST_NAME",
+            "imie_i_nazwisko": "FULL_NAME",
+            "adres_zamieszkania": "ADDRESS",
+            "data_urodzenia": "BIRTH_DATE",
+            "nr_dowodu": "ID_DOCUMENT",
+        }
+        for name, expected in cases.items():
+            with self.subTest(name=name):
+                result = _classify(name, "x")
+                self.assertEqual(result.classification, CLASSIFICATION_PII)
+                self.assertEqual(result.detected_type, expected)
+                self.assertIsNone(result.confidence)
+
+    def test_name_match_reports_measured_confidence_when_values_disagree(self) -> None:
+        # Nazwa mówi PESEL, ale tylko połowa wartości to poprawne PESEL-e: zostaje PII,
+        # a pewność 0.5 podpowiada Stewardowi, że warto sprawdzić kolumnę.
+        result = _classify("pesel", "44051401359", "123")
+
+        self.assertEqual((result.classification, result.detected_type), (CLASSIFICATION_PII, TYPE_PESEL))
+        self.assertEqual(result.confidence, 0.5)
+
+    def test_values_win_over_name_when_above_threshold(self) -> None:
+        result = _classify("telefon", "jan@example.com", "anna@example.com")
+
+        self.assertEqual(result.detected_type, TYPE_EMAIL)
+
+    def test_longest_dictionary_entry_wins(self) -> None:
+        # "adres" (ADDRESS) i "adres_email" (EMAIL) pasują; dłuższy wpis jest bardziej konkretny.
+        self.assertEqual(_classify("adres_email", "brak").detected_type, TYPE_EMAIL)
+
+    def test_words_are_matched_whole_not_as_substrings(self) -> None:
+        for name in ("hotel", "nazwa_partii_towaru", "pochodzenie_danych"):
+            with self.subTest(name=name):
+                self.assertEqual(_classify(name, "x").classification, CLASSIFICATION_INTERNAL)
+
+    def test_sensitive_names(self) -> None:
+        cases = {
+            "stan_zdrowia": "HEALTH",
+            "diagnozy": "HEALTH",
+            "wyznanie": "RELIGION",
+            "pochodzenie_etniczne": "ETHNIC_ORIGIN",
+            "poglady_polityczne": "POLITICAL_OPINION",
+            "zwiazek_zawodowy": "TRADE_UNION",
+            "orientacja_seksualna": "SEXUAL_ORIENTATION",
+            "dane_genetyczne": "GENETIC",
+            "dane_biometryczne": "BIOMETRIC",
+        }
+        for name, expected in cases.items():
+            with self.subTest(name=name):
+                result = _classify(name, "x")
+                self.assertEqual(result.classification, CLASSIFICATION_SENSITIVE)
+                self.assertEqual(result.detected_type, expected)
+
+    def test_sensitive_name_wins_over_personal_values(self) -> None:
+        result = _classify("choroba", *VALID_PESELS)
+
+        self.assertEqual(result.classification, CLASSIFICATION_SENSITIVE)
+
+
+class DefaultClassificationTests(SimpleTestCase):
+    def test_unknown_column_is_internal_not_public(self) -> None:
+        result = _classify("kwota_kredytu", "4500,50", "1200")
+
+        self.assertEqual(result.classification, CLASSIFICATION_INTERNAL)
+        self.assertEqual(result.detected_type, "")
+        self.assertIsNone(result.confidence)
+
+    def test_empty_column_is_internal(self) -> None:
+        self.assertEqual(_classify("kolumna_a").classification, CLASSIFICATION_INTERNAL)
+
+    def test_classifications_exist_in_model_choices(self) -> None:
+        choices = set(DatasetColumn.Classification.values)
+        for value in (CLASSIFICATION_INTERNAL, CLASSIFICATION_PII, CLASSIFICATION_SENSITIVE):
+            with self.subTest(value=value):
+                self.assertIn(value, choices)
+
+
+class DictionaryFileTests(SimpleTestCase):
+    def test_repo_dictionary_loads_and_types_fit_model_field(self) -> None:
+        dictionaries = load_dictionaries()
+        max_length = DatasetColumn._meta.get_field("detected_type").max_length
+
+        self.assertTrue(dictionaries.sensitive)
+        self.assertTrue(dictionaries.pii)
+        for entry in dictionaries.sensitive + dictionaries.pii:
+            with self.subTest(entry=entry):
+                self.assertLessEqual(len(entry.category), max_length)
+
+    def test_dictionary_without_section_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "slownik.json"
+            path.write_text(json.dumps({"pii": {"PESEL": ["pesel"]}}), encoding="utf-8")
+
+            with self.assertRaisesMessage(ValueError, "sensitive"):
+                load_dictionaries.__wrapped__(path)
+
+
+class ProfileCsvClassificationTests(SimpleTestCase):
+    """Klasyfikacja w profilu CSV: wynik zawiera tylko metadane, nigdy wartości."""
+
+    CSV = (
+        "id;nazwisko;pesel;nip;email;telefon;stan_zdrowia;kwota\n"
+        "1;Kowalski;44051401359;7877893282;jan.kowalski@example.com;600100200;dobry;4500,50\n"
+        "2;Nowak;02270803624;792-174-21-83;anna.nowak@example.com;+48 601 200 300;;1200\n"
+    )
+
+    def test_profile_contains_classification_per_column(self) -> None:
+        profile = profile_csv(io.BytesIO(self.CSV.encode("utf-8")))
+
+        self.assertEqual(
+            [(c.name, c.classification, c.detected_type) for c in profile.columns],
+            [
+                ("id", CLASSIFICATION_INTERNAL, ""),
+                ("nazwisko", CLASSIFICATION_PII, "LAST_NAME"),
+                ("pesel", CLASSIFICATION_PII, TYPE_PESEL),
+                ("nip", CLASSIFICATION_PII, TYPE_NIP),
+                ("email", CLASSIFICATION_PII, TYPE_EMAIL),
+                ("telefon", CLASSIFICATION_PII, TYPE_PHONE),
+                ("stan_zdrowia", CLASSIFICATION_SENSITIVE, "HEALTH"),
+                ("kwota", CLASSIFICATION_INTERNAL, ""),
+            ],
+        )
+
+    def test_profile_does_not_contain_file_values(self) -> None:
+        profile = profile_csv(io.BytesIO(self.CSV.encode("utf-8")))
+        dumped = repr(profile)
+
+        for secret in ("Kowalski", "44051401359", "7877893282", "jan.kowalski@example.com", "600100200", "dobry"):
+            with self.subTest(secret=secret):
+                self.assertNotIn(secret, dumped)
+
+    def test_100k_rows_with_classification_well_under_nfr3_limit(self) -> None:
+        rows = 100_000
+        pesels = (VALID_PESELS * (rows // len(VALID_PESELS) + 1))[:rows]
+        lines = ["id,pesel,email,telefon,kwota,opis"] + [
+            f"{i},{pesels[i]},user{i}@example.com,+48 600 {i % 1000:03d} 200,{i}.50,tekst {i}"
+            for i in range(rows)
+        ]
+        data = ("\n".join(lines) + "\n").encode("utf-8")
+
+        started = time.perf_counter()
+        profile = profile_csv(io.BytesIO(data))
+        elapsed = time.perf_counter() - started
+
+        self.assertEqual(profile.row_count, rows)
+        self.assertEqual(
+            [c.detected_type for c in profile.columns], ["", TYPE_PESEL, TYPE_EMAIL, TYPE_PHONE, "", ""]
+        )
+        self.assertLess(elapsed, 15)  # NFR-3: ocena do 100 000 wierszy w mniej niż 15 s

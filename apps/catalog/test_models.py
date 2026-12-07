@@ -83,6 +83,18 @@ class CatalogModelTests(TestCase):
         self.assertEqual(col.classification, "PII")
         self.assertEqual(col.classified_by, "AUTO")
 
+    def test_detection_confidence_is_null_by_default(self) -> None:
+        col = DatasetColumn.objects.create(version=self._version(), name="pesel", dtype="str")
+        self.assertIsNone(col.detection_confidence)
+
+    def test_detection_confidence_outside_0_1_is_rejected_by_database(self) -> None:
+        version = self._version()
+        for value in (-0.1, 1.5):
+            with self.subTest(value=value), self.assertRaises(IntegrityError), transaction.atomic():
+                DatasetColumn.objects.create(
+                    version=version, name="pesel", dtype="str", detection_confidence=value
+                )
+
     def test_contains_pii_is_on_version_not_dataset(self) -> None:
         self.assertNotIn("contains_pii", [f.name for f in Dataset._meta.get_fields()])
         self.assertIn("contains_pii", [f.name for f in DatasetVersion._meta.get_fields()])
