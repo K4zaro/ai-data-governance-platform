@@ -7,9 +7,13 @@ i pewność detekcji, nigdy wartości z pliku (NFR-1).
 Kolejność reguł (pierwsza pasująca wygrywa):
   1. nazwa ze słownika kategorii szczególnych (art. 9 RODO)  -> SENSITIVE
   2. wartości: co najmniej ``MATCH_THRESHOLD`` niepustych pasuje do detektora -> PII
-  3. nazwa ze słownika danych osobowych                    -> PII
+  3. nazwa ze słownika danych osobowych                    -> PII, chyba że wartości przeczą
+     nazwie: typ ma detektor, a żadna wartość do niego nie pasuje (np. ``email_verified``
+     z wartościami true/false), albo typ nie ma detektora, a kolumna jest typu boolean
+     (np. ``nazwisko_zweryfikowane``)
   4. nic nie pasuje                                         -> INTERNAL (bezpieczniejsze niż PUBLIC)
 
+Nazwy ze słownika ``ignore`` (np. ``adres_url``) nie dają PII po nazwie.
 Automat nigdy nie nadaje PUBLIC; tę klasyfikację ustawia ręcznie Steward (IAP-83).
 
 Pewność detekcji (``confidence``, 0-1) to odsetek niepustych wartości pasujących do
@@ -42,7 +46,12 @@ TYPE_PHONE = "PHONE"
 TYPE_BANK_ACCOUNT = "BANK_ACCOUNT"
 
 # Odsetek niepustych wartości, który musi pasować do detektora (ustalone przy starcie IAP-11).
+# Porównujemy surowy odsetek; zaokrąglamy dopiero pewność zapisywaną w bazie.
 MATCH_THRESHOLD = 0.8
+CONFIDENCE_DECIMALS = 4
+
+# Równe apps.catalog.profiling.DTYPE_BOOLEAN (profiling importuje ten moduł, nie odwrotnie).
+DTYPE_BOOLEAN = "boolean"
 
 DICTIONARIES_PATH = Path(__file__).resolve().parent / "data" / "classification_dictionaries.json"
 
@@ -64,16 +73,20 @@ _PESEL_WEIGHTS = np.array([1, 3, 7, 9, 1, 3, 7, 9, 1, 3], dtype=np.int64)
 _NIP_RE = r"(?:PL ?)?[0-9]{3}[- ]?[0-9]{2,3}[- ]?[0-9]{2}[- ]?[0-9]{2,3}"
 _NIP_WEIGHTS = (6, 5, 7, 2, 3, 4, 5, 6, 7)
 
-_EMAIL_RE = r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"
+# \w obejmuje litery Unicode, więc adresy z polskimi literami (łukasz@example.pl) też pasują.
+_EMAIL_RE = r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}"
 
 # Numer z prefiksem kraju albo z separatorami grupującymi cyfry (np. "+48 600 100 200",
-# "600-100-200", "12 345 67 89"). Same 9 cyfr bez formatowania to zwykle identyfikator,
-# więc liczą się tylko wtedy, gdy nazwa kolumny wskazuje telefon (patrz _phone_matches).
+# "600-100-200", "12 345 67 89"). Dwa zapisy są niejednoznaczne i liczą się tylko wtedy,
+# gdy nazwa kolumny wskazuje telefon (patrz _phone_matches):
+#   * same 9 cyfr bez formatowania - zwykle identyfikator (numer klienta, zamówienia),
+#   * "ddd ddd ddd" bez +48 - tak samo wygląda kwota z odstępami tysięcy (100 000 000).
 _PHONE_FORMATTED_RE = (
     r"(?:(?:\+|00)48[ -]?[0-9]{9}"
     r"|(?:(?:\+|00)48[ -]?)?\(?[0-9]{2,3}\)?[ -][0-9]{3}[ -][0-9]{2,3}(?:[ -][0-9]{2})?)"
 )
 _PHONE_BARE_RE = r"[0-9]{9}"
+_PHONE_AMOUNT_LIKE_RE = r"[0-9]{3} [0-9]{3} [0-9]{3}"
 
 # NRB (26 cyfr) albo IBAN z kodem kraju; spacje między grupami są dozwolone.
 _ACCOUNT_RE = r"(?:[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}|[0-9]{26})"
@@ -122,6 +135,8 @@ def _phone_matches(values: pd.Series, *, name_suggests_phone: bool) -> pd.Series
     matches = values.str.fullmatch(_PHONE_FORMATTED_RE) & (national_digits.str.len() == 9)
     if name_suggests_phone:
         matches |= values.str.fullmatch(_PHONE_BARE_RE)
+    else:
+        matches &= ~values.str.fullmatch(_PHONE_AMOUNT_LIKE_RE)
     return matches
 
 
@@ -151,6 +166,7 @@ _VALUE_DETECTORS: tuple[tuple[str, Callable[..., pd.Series]], ...] = (
     (TYPE_EMAIL, _email_matches),
     (TYPE_PHONE, _phone_matches),
 )
+_TYPES_WITH_DETECTOR = frozenset(kind for kind, _ in _VALUE_DETECTORS)
 
 
 # --- słowniki nazw ----------------------------------------------------------------------
@@ -166,9 +182,15 @@ class _NameEntry:
 class _Dictionaries:
     sensitive: tuple[_NameEntry, ...]
     pii: tuple[_NameEntry, ...]
+    ignore: tuple[_NameEntry, ...] = ()
 
 
-_CAMEL_BOUNDARY = re.compile(r"(?<=[a-ząćęłńóśźż0-9])(?=[A-ZĄĆĘŁŃÓŚŹŻ])")
+_UPPER = "A-ZĄĆĘŁŃÓŚŹŻ"
+_LOWER = "a-ząćęłńóśźż"
+# "peselOjca" -> "pesel_Ojca" oraz skrót przed kolejnym słowem: "PESELOjca" -> "PESEL_Ojca".
+_CAMEL_BOUNDARY = re.compile(
+    rf"(?<=[{_LOWER}0-9])(?=[{_UPPER}])|(?<=[{_UPPER}])(?=[{_UPPER}][{_LOWER}])"
+)
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
 _POLISH_L = str.maketrans({"ł": "l", "Ł": "L"})  # NFKD nie rozkłada litery ł
 
@@ -200,6 +222,10 @@ def load_dictionaries(path: Path = DICTIONARIES_PATH) -> _Dictionaries:
         groups[group] = tuple(
             _entry(category, raw) for category, entries in categories.items() for raw in entries
         )
+    ignore = data.get("ignore", [])
+    if not isinstance(ignore, list):
+        raise ValueError("Sekcja 'ignore' słownika klasyfikacji musi być listą.")
+    groups["ignore"] = tuple(_entry("ignore", raw) for raw in ignore)
     return _Dictionaries(**groups)
 
 
@@ -226,10 +252,13 @@ def _match_name(tokens: tuple[str, ...], entries: tuple[_NameEntry, ...]) -> str
 
 # --- klasyfikacja -----------------------------------------------------------------------
 
-def classify_column(name: str, present_values: pd.Series) -> ColumnClassification:
-    """Klasyfikuje kolumnę na podstawie nazwy i niepustych wartości (typ ``str``).
+def classify_column(
+    name: str, present_values: pd.Series, *, dtype: str | None = None
+) -> ColumnClassification:
+    """Klasyfikuje kolumnę na podstawie nazwy, niepustych wartości (typ ``str``) i typu kolumny.
 
     ``present_values`` nie może zawierać braków (puste, NULL itp. odfiltrowuje profilowanie).
+    ``dtype`` to typ logiczny z profilowania (``DatasetColumn.dtype``), jeśli jest znany.
     """
     dictionaries = load_dictionaries()
     tokens = name_tokens(name)
@@ -238,7 +267,9 @@ def classify_column(name: str, present_values: pd.Series) -> ColumnClassificatio
     if sensitive_category:
         return ColumnClassification(CLASSIFICATION_SENSITIVE, sensitive_category)
 
-    pii_category = _match_name(tokens, dictionaries.pii)
+    pii_category = "" if _match_name(tokens, dictionaries.ignore) else _match_name(
+        tokens, dictionaries.pii
+    )
     ratios = _detector_ratios(
         present_values.str.strip(), name_suggests_phone=pii_category == TYPE_PHONE
     )
@@ -246,13 +277,29 @@ def classify_column(name: str, present_values: pd.Series) -> ColumnClassificatio
     detected = [(ratio, -order, kind) for order, (kind, ratio) in enumerate(ratios.items())]
     best_ratio, _, best_kind = max(detected, default=(0.0, 0, ""))
     if best_ratio >= MATCH_THRESHOLD:
-        return ColumnClassification(CLASSIFICATION_PII, best_kind, best_ratio)
+        return ColumnClassification(CLASSIFICATION_PII, best_kind, _rounded(best_ratio))
 
-    if pii_category:
+    if pii_category and not _values_contradict_name(pii_category, ratios, dtype):
         # Nazwa wskazuje dane osobowe; jeśli typ ma detektor, pokazujemy, ile wartości pasuje.
-        return ColumnClassification(CLASSIFICATION_PII, pii_category, ratios.get(pii_category))
+        return ColumnClassification(
+            CLASSIFICATION_PII, pii_category, _rounded(ratios.get(pii_category))
+        )
 
     return ColumnClassification(CLASSIFICATION_INTERNAL)
+
+
+def _values_contradict_name(category: str, ratios: dict[str, float], dtype: str | None) -> bool:
+    """Czy wartości wykluczają typ wskazany nazwą (np. ``email_verified`` z true/false).
+
+    Pusta kolumna niczemu nie przeczy, więc zostaje klasyfikacja po nazwie.
+    """
+    if category in _TYPES_WITH_DETECTOR:
+        return ratios.get(category) == 0.0
+    return dtype == DTYPE_BOOLEAN
+
+
+def _rounded(ratio: float | None) -> float | None:
+    return None if ratio is None else round(ratio, CONFIDENCE_DECIMALS)
 
 
 def _detector_ratios(values: pd.Series, *, name_suggests_phone: bool) -> dict[str, float]:
@@ -264,5 +311,5 @@ def _detector_ratios(values: pd.Series, *, name_suggests_phone: bool) -> dict[st
             matches = detector(values, name_suggests_phone=name_suggests_phone)
         else:
             matches = detector(values)
-        ratios[kind] = round(float(matches.mean()), 4)
+        ratios[kind] = float(matches.mean())
     return ratios

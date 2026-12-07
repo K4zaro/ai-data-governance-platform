@@ -93,10 +93,11 @@ def profile_csv(stream: IO[bytes]) -> CsvProfile:
 def _profile_column(raw_name: object, values: pd.Series) -> ColumnProfile:
     name = _clean_column_name(raw_name)
     present = present_values(values)
-    result = classify_column(name, present)
+    dtype = _dtype_of_present(present)
+    result = classify_column(name, present, dtype=dtype)
     return ColumnProfile(
         name=name,
-        dtype=_dtype_of_present(present),
+        dtype=dtype,
         classification=result.classification,
         detected_type=result.detected_type,
         detection_confidence=result.confidence,
