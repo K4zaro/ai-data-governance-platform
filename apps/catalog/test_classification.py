@@ -141,6 +141,18 @@ class PhoneDetectorTests(SimpleTestCase):
     def test_three_three_three_format_with_country_prefix_is_phone(self) -> None:
         self.assertEqual(_classify("kontakt", "+48 600 100 200").detected_type, TYPE_PHONE)
 
+    def test_prefix_in_parentheses_and_dot_separators_are_phone(self) -> None:
+        # Formaty z drugiego review PR #20.
+        result = _classify("kontakt", "(+48) 600 100 200", "(0048) 601-200-300", "+48.602.300.400")
+
+        self.assertEqual((result.detected_type, result.confidence), (TYPE_PHONE, 1.0))
+
+    def test_dot_format_with_phone_name_is_phone(self) -> None:
+        self.assertEqual(_classify("telefon", "600.100.200", "601.200.300").detected_type, TYPE_PHONE)
+
+    def test_amounts_with_dot_thousand_separators_are_not_phone(self) -> None:
+        self.assertEqual(_classify("kwota", "100.000.000", "123.456.789").classification, CLASSIFICATION_INTERNAL)
+
     def test_wrong_digit_count_is_not_phone(self) -> None:
         result = _classify("kontakt", "600-100-20", "600 100 200 1")
 
@@ -269,6 +281,8 @@ class ColumnNameTests(SimpleTestCase):
             "philosophical_beliefs": "PHILOSOPHICAL_BELIEF",
             "partia_polityczna": "POLITICAL_OPINION",
             "health_status": "HEALTH",
+            "health": "HEALTH",
+            "Health": "HEALTH",
         }
         for name, expected in cases.items():
             with self.subTest(name=name):
@@ -300,16 +314,37 @@ class ColumnNameTests(SimpleTestCase):
                 self.assertEqual(result.detected_type, TYPE_PHONE)
 
     def test_ip_address_is_separate_type(self) -> None:
-        for name in ("adres_ip", "ip_address", "ip"):
+        for name in ("adres_ip", "ip_address", "ip", "IP"):
             with self.subTest(name=name):
                 result = _classify(name, "192.168.0.1")
                 self.assertEqual((result.classification, result.detected_type), (CLASSIFICATION_PII, "IP_ADDRESS"))
+
+    def test_ip_word_inside_name_is_not_ip_address(self) -> None:
+        for name in ("ip_kamery", "ip_serwera", "adres_kamery_ip"):
+            with self.subTest(name=name):
+                self.assertNotEqual(_classify(name, "10.0.0.1").detected_type, "IP_ADDRESS")
+
+    def test_mobile_app_columns_are_not_phone(self) -> None:
+        for name in ("mobile_app_version", "mobile_os"):
+            with self.subTest(name=name):
+                self.assertEqual(_classify(name, "1.2.3", "android").classification, CLASSIFICATION_INTERNAL)
+
+    def test_mobile_phone_names_are_phone(self) -> None:
+        for name in ("mobile", "mobile_phone", "mobile_number", "mobileNo"):
+            with self.subTest(name=name):
+                self.assertEqual(_classify(name, "600100200").detected_type, TYPE_PHONE)
 
     def test_ignored_names_are_not_pii_by_name(self) -> None:
         for name in ("adres_url", "adres_www", "adres_strony"):
             with self.subTest(name=name):
                 result = _classify(name, "https://example.com")
                 self.assertEqual(result.classification, CLASSIFICATION_INTERNAL)
+
+    def test_url_word_does_not_hide_personal_name(self) -> None:
+        for name, expected in (("nazwisko_url", "LAST_NAME"), ("email_website", TYPE_EMAIL)):
+            with self.subTest(name=name):
+                result = _classify(name)
+                self.assertEqual((result.classification, result.detected_type), (CLASSIFICATION_PII, expected))
 
     def test_ignored_name_still_uses_value_detectors(self) -> None:
         result = _classify("adres_url", "jan@example.com", "anna@example.com")
@@ -318,15 +353,17 @@ class ColumnNameTests(SimpleTestCase):
 
 
 class NameContradictedByValuesTests(SimpleTestCase):
-    """Review PR #20: nazwa nie daje PII, gdy wartości jej przeczą (niepotrzebny etap IOD)."""
+    """Review PR #20: nazwa nie daje PII, gdy wartości są wyraźnie innego rodzaju (flaga albo,
+    dla typów numerycznych, krótkie liczby). Inne niepasujące wartości nie przeczą nazwie."""
 
-    def test_detector_type_with_no_matching_values_is_internal(self) -> None:
+    def test_flags_and_short_numbers_contradict_name(self) -> None:
         cases = {
             "email_verified": ("true", "false"),
-            "zgoda_mail": ("true", "false"),
+            "zgoda_mail": ("TRUE", "False"),
             "liczba_telefonow": ("1", "2", "0"),
             "telefon_potwierdzony": ("tak", "nie"),
-            "mobile_app_version": ("1.2.3", "1.3.0"),
+            "pesel_podany": ("Y", "N"),
+            "nip_liczba_zmian": ("3", "120"),
         }
         for name, values in cases.items():
             with self.subTest(name=name):
@@ -334,6 +371,43 @@ class NameContradictedByValuesTests(SimpleTestCase):
                 self.assertEqual(result.classification, CLASSIFICATION_INTERNAL)
                 self.assertEqual(result.detected_type, "")
                 self.assertIsNone(result.confidence)
+
+    def test_values_of_other_form_do_not_contradict_name(self) -> None:
+        # Drugie review PR #20: takie kolumny to wciąż dane osobowe, nie mogą ominąć etapu IOD.
+        cases = {
+            "telefon": (TYPE_PHONE, ("+44 20 7946 0958", "+1 212 555 0100")),
+            "nip": (TYPE_NIP, ("DE123456789", "FR40303265045")),
+            "email": (TYPE_EMAIL, ("j***@example.com", "a***@firma.pl")),
+            "pesel": (TYPE_PESEL, ("440514*****", "022708*****")),
+        }
+        for name, (expected, values) in cases.items():
+            with self.subTest(name=name):
+                result = _classify(name, *values)
+                self.assertEqual(
+                    (result.classification, result.detected_type, result.confidence),
+                    (CLASSIFICATION_PII, expected, 0.0),
+                )
+
+    def test_short_numbers_do_not_contradict_non_numeric_type(self) -> None:
+        result = _classify("email", "1", "2")
+
+        self.assertEqual((result.classification, result.detected_type), (CLASSIFICATION_PII, TYPE_EMAIL))
+
+    def test_long_numbers_do_not_contradict_numeric_type(self) -> None:
+        # 7 cyfr to już nie "krótka liczba" (np. numer stacjonarny bez kierunkowego).
+        result = _classify("telefon", "7946095", "5550100")
+
+        self.assertEqual((result.classification, result.detected_type), (CLASSIFICATION_PII, TYPE_PHONE))
+
+    def test_mixed_flags_and_other_values_do_not_contradict_name(self) -> None:
+        result = _classify("email", "true", "j***@example.com")
+
+        self.assertEqual(result.classification, CLASSIFICATION_PII)
+
+    def test_flag_values_without_detector_are_internal(self) -> None:
+        result = _classify("nazwisko_zweryfikowane", "tak", "nie")
+
+        self.assertEqual(result.classification, CLASSIFICATION_INTERNAL)
 
     def test_boolean_column_without_detector_is_internal(self) -> None:
         result = classify_column("nazwisko_zweryfikowane", _values("true", "false"), dtype="boolean")
@@ -394,6 +468,15 @@ class DictionaryFileTests(SimpleTestCase):
         for entry in dictionaries.sensitive + dictionaries.pii:
             with self.subTest(entry=entry):
                 self.assertLessEqual(len(entry.category), max_length)
+
+    def test_whole_name_entry_cannot_be_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "slownik.json"
+            data = {"sensitive": {"HEALTH": ["=health*"]}, "pii": {"PESEL": ["pesel"]}}
+            path.write_text(json.dumps(data), encoding="utf-8")
+
+            with self.assertRaisesMessage(ValueError, "=health*"):
+                load_dictionaries.__wrapped__(path)
 
     def test_ignore_section_must_be_list(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

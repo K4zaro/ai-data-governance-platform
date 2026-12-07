@@ -6,13 +6,14 @@
     "zamieniana na małe litery bez polskich znaków. Wpis pasuje, gdy jego słowa występują w nazwie kolejno.",
     "Gwiazdka na końcu wpisu oznacza prefiks ostatniego słowa, np. 'diagnoz*' pasuje do 'diagnoza' i 'diagnozy'.",
     "Kategorie 'sensitive' (art. 9 RODO) mają pierwszeństwo przed 'pii'. Przy kilku pasujących wpisach wygrywa najdłuższy.",
+    "Znak '=' na początku wpisu oznacza całą nazwę kolumny, np. '=ip' pasuje do 'ip', ale nie do 'ip_serwera'.",
     "Sekcja 'ignore': nazwy, które pasują do słownika 'pii', ale nie są danymi osobowymi (np. adres_url); nie dają PII po nazwie."
   ],
   "sensitive": {
     "HEALTH": [
       "zdrowi*", "stan_zdrowia", "chorob*", "diagnoz*", "schorzen*", "niepelnosprawn*",
       "dokumentacja_medyczna", "leczeni*", "diagnosis", "disease*", "medical_condition", "medical_history",
-      "disabilit*", "health_status", "health_condition", "health_data", "stan_zdrowotny"
+      "disabilit*", "=health", "health_status", "health_condition", "health_data", "stan_zdrowotny"
     ],
     "RELIGION": ["wyznani*", "religi*", "wiara", "religion", "religious", "faith"],
     "PHILOSOPHICAL_BELIEF": [
@@ -36,8 +37,8 @@
     "NIP": ["nip", "nr_nip", "numer_nip", "tax_id"],
     "EMAIL": ["email", "e_mail", "mail", "adres_email", "adres_e_mail"],
     "PHONE": [
-      "telefon*", "tel", "nr_tel", "komorka", "phone*", "msisdn", "telephone*", "mobile*", "komorkow*",
-      "nr_kontaktowy", "numer_kontaktowy"
+      "telefon*", "tel", "nr_tel", "komorka", "phone*", "msisdn", "telephone*", "mobile_phone*",
+      "mobile_number", "mobile_no", "=mobile", "komorkow*", "nr_kontaktowy", "numer_kontaktowy"
     ],
     "BANK_ACCOUNT": [
       "nr_konta", "numer_konta", "konto_bankowe", "rachunek_bankowy", "nr_rachunku", "numer_rachunku", "iban",
@@ -54,7 +55,7 @@
     "ID_DOCUMENT": [
       "nr_dowodu", "numer_dowodu", "dowod_osobisty", "seria_dowodu", "paszport", "nr_paszportu", "passport*"
     ],
-    "IP_ADDRESS": ["adres_ip", "ip", "ip_address", "ip_addr"]
+    "IP_ADDRESS": ["adres_ip", "=ip", "ip_address", "ip_addr"]
   },
-  "ignore": ["adres_url", "adres_www", "adres_strony", "adres_strony_www", "url", "website"]
+  "ignore": ["adres_url", "adres_www", "adres_strony", "adres_strony_www"]
 }

@@ -7,10 +7,11 @@ i pewność detekcji, nigdy wartości z pliku (NFR-1).
 Kolejność reguł (pierwsza pasująca wygrywa):
   1. nazwa ze słownika kategorii szczególnych (art. 9 RODO)  -> SENSITIVE
   2. wartości: co najmniej ``MATCH_THRESHOLD`` niepustych pasuje do detektora -> PII
-  3. nazwa ze słownika danych osobowych                    -> PII, chyba że wartości przeczą
-     nazwie: typ ma detektor, a żadna wartość do niego nie pasuje (np. ``email_verified``
-     z wartościami true/false), albo typ nie ma detektora, a kolumna jest typu boolean
-     (np. ``nazwisko_zweryfikowane``)
+  3. nazwa ze słownika danych osobowych                    -> PII, chyba że wartości są
+     wyraźnie innego rodzaju niż typ z nazwy: flaga (boolean, true/false, tak/nie), np.
+     ``email_verified``, albo - dla typów numerycznych (PESEL, NIP, telefon, konto) - same
+     krótkie liczby, np. ``liczba_telefonow``. Wartości, które tylko nie pasują do wzorca
+     (numer zagraniczny, VAT UE, zamaskowany e-mail), nie przeczą nazwie: PII z pewnością 0.0
   4. nic nie pasuje                                         -> INTERNAL (bezpieczniejsze niż PUBLIC)
 
 Nazwy ze słownika ``ignore`` (np. ``adres_url``) nie dają PII po nazwie.
@@ -53,6 +54,11 @@ CONFIDENCE_DECIMALS = 4
 # Równe apps.catalog.profiling.DTYPE_BOOLEAN (profiling importuje ten moduł, nie odwrotnie).
 DTYPE_BOOLEAN = "boolean"
 
+# Wartości flagi (porównanie bez wielkości liter); kolumna z samymi flagami nie jest PII.
+FLAG_TOKENS = frozenset({"true", "false", "tak", "nie", "yes", "no", "t", "f", "y", "n"})
+# "Krótka liczba" przeczy typom numerycznym: najkrótszy z nich (telefon) ma 9 cyfr.
+SHORT_NUMBER_MAX_DIGITS = 6
+
 DICTIONARIES_PATH = Path(__file__).resolve().parent / "data" / "classification_dictionaries.json"
 
 
@@ -81,12 +87,14 @@ _EMAIL_RE = r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}"
 # gdy nazwa kolumny wskazuje telefon (patrz _phone_matches):
 #   * same 9 cyfr bez formatowania - zwykle identyfikator (numer klienta, zamówienia),
 #   * "ddd ddd ddd" bez +48 - tak samo wygląda kwota z odstępami tysięcy (100 000 000).
+_PHONE_PREFIX = r"\(?(?:\+|00)48\)?"
 _PHONE_FORMATTED_RE = (
-    r"(?:(?:\+|00)48[ -]?[0-9]{9}"
-    r"|(?:(?:\+|00)48[ -]?)?\(?[0-9]{2,3}\)?[ -][0-9]{3}[ -][0-9]{2,3}(?:[ -][0-9]{2})?)"
+    rf"(?:{_PHONE_PREFIX}[ .-]?[0-9]{{9}}"
+    rf"|(?:{_PHONE_PREFIX}[ .-]?)?\(?[0-9]{{2,3}}\)?[ .-][0-9]{{3}}[ .-][0-9]{{2,3}}(?:[ .-][0-9]{{2}})?)"
 )
 _PHONE_BARE_RE = r"[0-9]{9}"
-_PHONE_AMOUNT_LIKE_RE = r"[0-9]{3} [0-9]{3} [0-9]{3}"
+# Kwota z separatorem tysięcy (spacja albo kropka) wygląda jak "ddd ddd ddd".
+_PHONE_AMOUNT_LIKE_RE = r"[0-9]{3}([ .])[0-9]{3}\1[0-9]{3}"
 
 # NRB (26 cyfr) albo IBAN z kodem kraju; spacje między grupami są dozwolone.
 _ACCOUNT_RE = r"(?:[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}|[0-9]{26})"
@@ -129,7 +137,7 @@ def _email_matches(values: pd.Series) -> pd.Series:
 
 def _phone_matches(values: pd.Series, *, name_suggests_phone: bool) -> pd.Series:
     """Polski numer telefonu: dokładnie 9 cyfr po opcjonalnym prefiksie +48 / 0048."""
-    national_digits = values.str.replace(r"^(?:\+|00)48", "", regex=True).str.replace(
+    national_digits = values.str.replace(rf"^{_PHONE_PREFIX}", "", regex=True).str.replace(
         r"[^0-9]", "", regex=True
     )
     matches = values.str.fullmatch(_PHONE_FORMATTED_RE) & (national_digits.str.len() == 9)
@@ -167,6 +175,7 @@ _VALUE_DETECTORS: tuple[tuple[str, Callable[..., pd.Series]], ...] = (
     (TYPE_PHONE, _phone_matches),
 )
 _TYPES_WITH_DETECTOR = frozenset(kind for kind, _ in _VALUE_DETECTORS)
+_NUMERIC_TYPES = frozenset({TYPE_PESEL, TYPE_NIP, TYPE_PHONE, TYPE_BANK_ACCOUNT})
 
 
 # --- słowniki nazw ----------------------------------------------------------------------
@@ -176,6 +185,7 @@ class _NameEntry:
     category: str
     tokens: tuple[str, ...]
     last_is_prefix: bool
+    whole_name: bool = False  # wpis "=ip": pasuje tylko kolumna o dokładnie tej nazwie
 
 
 @dataclass(frozen=True)
@@ -203,11 +213,16 @@ def name_tokens(name: str) -> tuple[str, ...]:
 
 
 def _entry(category: str, raw: str) -> _NameEntry:
+    whole_name = raw.startswith("=")
     last_is_prefix = raw.endswith("*")
-    tokens = name_tokens(raw.rstrip("*"))
+    if whole_name and last_is_prefix:
+        raise ValueError(f"Wpis {raw!r} nie może łączyć '=' i '*' (kategoria {category!r}).")
+    tokens = name_tokens(raw.lstrip("=").rstrip("*"))
     if not tokens:
         raise ValueError(f"Pusty wpis słownika klasyfikacji w kategorii {category!r}.")
-    return _NameEntry(category=category, tokens=tokens, last_is_prefix=last_is_prefix)
+    return _NameEntry(
+        category=category, tokens=tokens, last_is_prefix=last_is_prefix, whole_name=whole_name
+    )
 
 
 @lru_cache(maxsize=1)
@@ -230,6 +245,8 @@ def load_dictionaries(path: Path = DICTIONARIES_PATH) -> _Dictionaries:
 
 
 def _entry_matches(tokens: tuple[str, ...], entry: _NameEntry) -> bool:
+    if entry.whole_name:
+        return tokens == entry.tokens
     size = len(entry.tokens)
     for start in range(len(tokens) - size + 1):
         window = tokens[start : start + size]
@@ -279,7 +296,7 @@ def classify_column(
     if best_ratio >= MATCH_THRESHOLD:
         return ColumnClassification(CLASSIFICATION_PII, best_kind, _rounded(best_ratio))
 
-    if pii_category and not _values_contradict_name(pii_category, ratios, dtype):
+    if pii_category and not _values_contradict_name(pii_category, present_values, dtype):
         # Nazwa wskazuje dane osobowe; jeśli typ ma detektor, pokazujemy, ile wartości pasuje.
         return ColumnClassification(
             CLASSIFICATION_PII, pii_category, _rounded(ratios.get(pii_category))
@@ -288,14 +305,22 @@ def classify_column(
     return ColumnClassification(CLASSIFICATION_INTERNAL)
 
 
-def _values_contradict_name(category: str, ratios: dict[str, float], dtype: str | None) -> bool:
-    """Czy wartości wykluczają typ wskazany nazwą (np. ``email_verified`` z true/false).
+def _values_contradict_name(category: str, values: pd.Series, dtype: str | None) -> bool:
+    """Czy wartości są wyraźnie innego rodzaju niż typ wskazany nazwą.
 
-    Pusta kolumna niczemu nie przeczy, więc zostaje klasyfikacja po nazwie.
+    Przeczy tylko flaga (``email_verified``: true/false) albo, dla typów numerycznych, same
+    krótkie liczby (``liczba_telefonow``: 0, 1, 2). Wartości, które jedynie nie pasują do
+    wzorca (``+44 20 7946 0958``, ``DE123456789``, ``j***@example.com``), nie przeczą:
+    kolumna zostaje PII po nazwie, żeby nie ominąć etapu IOD. Pusta kolumna niczemu nie przeczy.
     """
-    if category in _TYPES_WITH_DETECTOR:
-        return ratios.get(category) == 0.0
-    return dtype == DTYPE_BOOLEAN
+    if values.empty:
+        return False
+    text = values.str.strip()
+    if dtype == DTYPE_BOOLEAN or text.str.lower().isin(FLAG_TOKENS).all():
+        return True
+    if category in _NUMERIC_TYPES:
+        return bool(text.str.fullmatch(rf"[0-9]{{1,{SHORT_NUMBER_MAX_DIGITS}}}").all())
+    return False
 
 
 def _rounded(ratio: float | None) -> float | None:
