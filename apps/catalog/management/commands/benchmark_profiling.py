@@ -2,7 +2,8 @@
 
 Mierzy ``profile_csv`` w bieżącym procesie, czyli tak, jak liczy je proces potomny workera
 Celery. Pamięć to szczytowy RSS procesu (``getrusage``, tylko Linux, np. w kontenerze
-``worker``); osobno podajemy RSS przed profilowaniem (sam Django), bo szczyt obejmuje oba.
+``worker``); osobno podajemy szczyt RSS sprzed profilowania (sam Django), bo szczyt
+końcowy obejmuje oba.
 Wynik zawiera tylko liczby i nazwy plików, nigdy wartości z pliku (NFR-1).
 """
 from __future__ import annotations
@@ -85,7 +86,7 @@ class Command(BaseCommand):
         else:
             verdict = "OK" if peak <= memory_limit_mb * MIB else "PRZEKROCZONY"
             lines.append(
-                f"Pamięć: szczytowy RSS procesu {peak / MIB:.0f} MiB (przed profilowaniem "
+                f"Pamięć: szczytowy RSS procesu {peak / MIB:.0f} MiB (szczyt przed profilowaniem "
                 f"{baseline / MIB:.0f} MiB, przyrost {(peak - baseline) / MIB:.0f} MiB); "
                 f"próg {memory_limit_mb} MiB: {verdict}."
             )
