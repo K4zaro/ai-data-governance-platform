@@ -54,53 +54,42 @@ def default_threshold() -> timedelta:
     return timedelta(minutes=settings.DATASET_PROFILING_STUCK_MINUTES)
 
 
-def _pending_stuck(cutoff: datetime) -> Q:
-    return Q(processing_status=Status.PENDING, uploaded_at__lt=cutoff)
-
-
-def _running_stuck(cutoff: datetime) -> Q:
-    return Q(processing_status=Status.RUNNING) & (
-        Q(processing_started_at__lt=cutoff)
-        | Q(processing_started_at__isnull=True, uploaded_at__lt=cutoff)
-    )
-
-
 def find_stuck_versions(threshold: timedelta | None = None, now: datetime | None = None) -> QuerySet:
     """Wersje w PENDING albo RUNNING dłużej niż próg."""
     cutoff = (now or timezone.now()) - (threshold or default_threshold())
-    return DatasetVersion.objects.filter(_pending_stuck(cutoff) | _running_stuck(cutoff))
+    pending = Q(processing_status=Status.PENDING, uploaded_at__lt=cutoff)
+    running = Q(processing_status=Status.RUNNING) & (
+        Q(processing_started_at__lt=cutoff)
+        | Q(processing_started_at__isnull=True, uploaded_at__lt=cutoff)
+    )
+    return DatasetVersion.objects.filter(pending | running)
 
 
 def requeue_stuck_versions(threshold: timedelta | None = None) -> RequeueResult:
     """Cofa zawieszone RUNNING do PENDING i ponownie zleca profilowanie zawieszonych wersji.
 
     Nigdy nie rzuca wyjątku z powodu niedostępnej kolejki: taka wersja zostaje w PENDING
-    i zostanie podjęta przy następnym uruchomieniu.
+    i zostanie podjęta przy następnym uruchomieniu. Jeśli cofnięta wersja była jednak nadal
+    przetwarzana, stary przebieg nie zapisze wyniku (``tasks._owned_by``).
     """
     threshold = threshold or default_threshold()
-    cutoff = timezone.now() - threshold
 
     with transaction.atomic():
         # Blokada wierszy: worker nie zmieni statusu między odczytem a cofnięciem do PENDING.
-        running_ids = list(
-            DatasetVersion.objects.select_for_update()
-            .filter(_running_stuck(cutoff))
+        stuck = list(
+            find_stuck_versions(threshold)
+            .select_for_update()
             .order_by("pk")
-            .values_list("pk", flat=True)
+            .values_list("pk", "processing_status")
         )
+        running_ids = [pk for pk, status in stuck if status == Status.RUNNING]
         if running_ids:
             DatasetVersion.objects.filter(pk__in=running_ids).update(
                 processing_status=Status.PENDING,
                 processing_started_at=None,
             )
-        pending_ids = list(
-            DatasetVersion.objects.filter(_pending_stuck(cutoff))
-            .exclude(pk__in=running_ids)
-            .order_by("pk")
-            .values_list("pk", flat=True)
-        )
 
-    to_enqueue = sorted({*running_ids, *pending_ids})
+    to_enqueue = [pk for pk, _ in stuck]
     requeued: list[int] = []
     failed: list[int] = []
     for version_id in to_enqueue:

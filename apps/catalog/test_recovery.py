@@ -16,6 +16,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from apps.catalog.models import Dataset, DatasetVersion
+from apps.catalog.profiling import ColumnProfile, CsvProfile, ProfilingError
 from apps.catalog.recovery import find_stuck_versions, requeue_stuck_versions
 from apps.catalog.storage import save_dataset_file
 from apps.catalog.tasks import profile_dataset_version
@@ -248,6 +249,63 @@ class RequeueStuckVersionsTests(RecoveryTestCase):
         self.assertIn("znaleziono=2", output)
         for secret in SECRET_VALUES:
             self.assertNotIn(secret, output)
+
+
+class SupersededRunTests(RecoveryTestCase):
+    """Stary przebieg nie nadpisuje wyniku nowszego, gdy wersję cofnięto w trakcie (IAP-79)."""
+
+    OLD = CsvProfile(row_count=99, columns=[ColumnProfile("stara_kolumna", "integer")])
+    NEW = CsvProfile(row_count=2, columns=[ColumnProfile("nowa_kolumna", "string")])
+
+    def _run_with_takeover(self, version: DatasetVersion, old_result) -> object:
+        """Podczas pierwszego przebiegu: requeue cofa wersję do PENDING, drugi worker ją kończy."""
+        calls: list[int] = []
+
+        def fake_profile(stream):
+            calls.append(1)
+            if len(calls) == 1:
+                # To samo, co robi requeue_stuck_versions z zawieszonym RUNNING.
+                DatasetVersion.objects.filter(pk=version.pk).update(
+                    processing_status=Status.PENDING, processing_started_at=None
+                )
+                self.assertEqual(profile_dataset_version(version.pk), Status.DONE)
+                if isinstance(old_result, Exception):
+                    raise old_result
+                return old_result
+            return self.NEW
+
+        with patch("apps.catalog.tasks.profile_csv", side_effect=fake_profile), self.assertLogs(
+            "apps.catalog.tasks", level=logging.WARNING
+        ) as logs:
+            result = profile_dataset_version(version.pk)
+
+        self.assertEqual(len(calls), 2)
+        self.assertIn("przejął nowszy przebieg", "\n".join(logs.output))
+        return result
+
+    def _assert_new_result_kept(self, version: DatasetVersion) -> None:
+        version = self._reload(version)
+        self.assertEqual(version.processing_status, Status.DONE)
+        self.assertEqual(version.row_count, 2)
+        self.assertEqual(list(version.columns.values_list("name", flat=True)), ["nowa_kolumna"])
+
+    def test_old_run_does_not_overwrite_done(self) -> None:
+        version = self._version(Status.PENDING, uploaded_minutes_ago=0)
+
+        result = self._run_with_takeover(version, self.OLD)
+
+        self.assertIsNone(result)
+        self._assert_new_result_kept(version)
+
+    def test_old_run_failure_does_not_mark_failed(self) -> None:
+        version = self._version(Status.PENDING, uploaded_minutes_ago=0)
+
+        result = self._run_with_takeover(version, ProfilingError("Plik jest uszkodzony."))
+
+        self.assertIsNone(result)
+        version = self._reload(version)
+        self.assertEqual(version.processing_error, "")
+        self._assert_new_result_kept(version)
 
 
 class WorkerReadySignalTests(RecoveryTestCase):
