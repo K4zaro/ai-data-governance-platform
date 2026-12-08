@@ -215,7 +215,7 @@ class NewVersionViewTests(VersioningTestCase):
                 self.url, {"file": self.upload()}, follow=True
             )
 
-        self.assertRedirects(response, reverse("catalog:dataset_versions", args=[self.dataset.pk]))
+        self.assertRedirects(response, reverse("catalog:dataset_detail", args=[self.dataset.pk]))
         self.assertContains(response, "Wgrano wersję 2")
         newest = self.dataset.versions.order_by("-version_no").first()
         self.assertEqual(newest.version_no, 2)

@@ -24,6 +24,16 @@ DTYPE_DATETIME = "datetime"
 DTYPE_STRING = "string"
 DTYPE_EMPTY = "empty"  # kolumna bez żadnej niepustej wartości
 
+# Etykiety typów pokazywane w interfejsie.
+DTYPE_LABELS = {
+    DTYPE_INTEGER: "liczba całkowita",
+    DTYPE_FLOAT: "liczba",
+    DTYPE_BOOLEAN: "prawda/fałsz",
+    DTYPE_DATETIME: "data",
+    DTYPE_STRING: "tekst",
+    DTYPE_EMPTY: "pusta",
+}
+
 CSV_ENCODING = "utf-8-sig"  # UTF-8, opcjonalny BOM (pliki z Excela)
 CANDIDATE_DELIMITERS = ",;\t|"
 DEFAULT_DELIMITER = ","

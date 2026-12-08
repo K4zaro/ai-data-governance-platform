@@ -83,9 +83,9 @@ class DatasetListTests(TestCase):
 
         self.assertNotIn(tagged.pk, self.result_ids(response))
 
-    def test_dataset_name_links_to_existing_dataset_page(self):
+    def test_dataset_name_links_to_dataset_card(self):
         response = self.client.get(self.url)
-        detail_url = reverse("catalog:dataset_assignments", args=[self.credit.pk])
+        detail_url = reverse("catalog:dataset_detail", args=[self.credit.pk])
 
         self.assertContains(response, f'<a href="{detail_url}">{self.credit.name}</a>')
         detail_response = self.client.get(detail_url)
