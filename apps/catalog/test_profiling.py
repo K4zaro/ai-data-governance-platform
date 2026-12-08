@@ -4,8 +4,10 @@ import io
 import time
 
 import pandas as pd
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase
 
+from apps.catalog import profiling
 from apps.catalog.profiling import (
     DTYPE_BOOLEAN,
     DTYPE_DATETIME,
@@ -17,6 +19,7 @@ from apps.catalog.profiling import (
     infer_dtype,
     profile_csv,
 )
+from apps.catalog.validation import validate_dataset_csv
 
 
 def _profile(text: str | bytes):
@@ -72,10 +75,11 @@ class ProfileCsvTests(SimpleTestCase):
             _types(profile), {"id": DTYPE_INTEGER, "imię": DTYPE_STRING, "dochód": DTYPE_FLOAT}
         )
 
-    def test_tab_delimiter(self) -> None:
+    def test_tab_is_not_a_delimiter(self) -> None:
+        # IAP-80: tylko przecinek i średnik, tak jak w walidacji.
         profile = _profile("a\tb\n1\tx\n")
 
-        self.assertEqual(_types(profile), {"a": DTYPE_INTEGER, "b": DTYPE_STRING})
+        self.assertEqual([c.name for c in profile.columns], ["a\tb"])
 
     def test_header_only_gives_zero_rows(self) -> None:
         profile = _profile("id,nazwa\n")
@@ -114,3 +118,29 @@ class ProfileCsvTests(SimpleTestCase):
 
         self.assertEqual(profile.row_count, 100_000)
         self.assertLess(elapsed, 15)
+
+
+class DelimiterMatchesValidationTests(SimpleTestCase):
+    """IAP-80: dla pliku przyjętego przez walidację profilowanie wybiera ten sam separator."""
+
+    FILES = {
+        "przecinek": b"id,imie,kwota\n1,Jan,10.5\n2,Anna,3\n",
+        "srednik": "id;imię;dochód\n1;Żaneta;4500,50\n2;Łukasz;3900\n".encode("utf-8-sig"),
+        "srednik_przecinki_w_danych": b"id;opis\n1;a,b,c\n2;d,e,f\n",
+        "przecinek_srednik_w_cudzyslowie": b'id,opis\n1,"a;b;c"\n2,"d;e;f"\n',
+        # przy tych dwóch plikach csv.Sniffer wybierał inny separator niż walidacja
+        "przecinek_srednik_przy_cudzyslowie": b'a,b\n1,"p";"q"\n2,"r";"s"\n',
+        "przecinek_tabulator_przy_cudzyslowie": b'id,tekst\n1,"a"\t"b"\n2,"c"\t"d"\n',
+        "puste_linie_przed_naglowkiem": b"\n\r\nid;nazwa\r\n1;x\r\n",
+    }
+
+    def test_profile_reads_same_columns_as_validation(self) -> None:
+        for label, content in self.FILES.items():
+            with self.subTest(plik=label):
+                info = validate_dataset_csv(
+                    SimpleUploadedFile("dane.csv", content, content_type="text/csv")
+                )
+                profile = profile_csv(io.BytesIO(content))
+
+                self.assertEqual([c.name for c in profile.columns], info.columns)
+                self.assertEqual(profiling._detect_delimiter(io.BytesIO(content)), info.delimiter)

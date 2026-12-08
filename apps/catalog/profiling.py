@@ -7,7 +7,7 @@ nigdy wartości komórek (NFR-1).
 """
 from __future__ import annotations
 
-import csv
+import io
 import warnings
 from dataclasses import dataclass, field
 from typing import IO
@@ -15,6 +15,7 @@ from typing import IO
 import pandas as pd
 
 from apps.catalog.classification import classify_column
+from apps.catalog.validation import detect_delimiter
 
 # Typy logiczne zapisywane w DatasetColumn.dtype (niezależne od wewnętrznych typów pandas).
 DTYPE_INTEGER = "integer"
@@ -35,9 +36,8 @@ DTYPE_LABELS = {
 }
 
 CSV_ENCODING = "utf-8-sig"  # UTF-8, opcjonalny BOM (pliki z Excela)
-CANDIDATE_DELIMITERS = ",;\t|"
 DEFAULT_DELIMITER = ","
-SNIFF_SAMPLE_BYTES = 64 * 1024
+HEADER_SAMPLE_BYTES = 64 * 1024  # tyle bajtów czytamy, żeby znaleźć linię nagłówka
 MAX_COLUMN_NAME_LENGTH = 255  # DatasetColumn.name
 
 # Zgodnie z regułą kompletności: puste = NULL, NaN, pusty ciąg (+ typowe zapisy braku).
@@ -72,7 +72,7 @@ def profile_csv(stream: IO[bytes]) -> CsvProfile:
     Rzuca ``ProfilingError`` z ogólnym komunikatem, gdy pliku nie da się odczytać.
     Komunikaty wyjątków pandas nie są przekazywane dalej, bo mogą zawierać fragmenty danych.
     """
-    delimiter = _sniff_delimiter(stream)
+    delimiter = _detect_delimiter(stream)
     _rewind(stream)
     try:
         frame = pd.read_csv(
@@ -149,20 +149,21 @@ def _looks_like_datetime(present: pd.Series) -> bool:
     return bool(parsed.notna().all())
 
 
-def _sniff_delimiter(stream: IO[bytes]) -> str:
-    sample_bytes = stream.read(SNIFF_SAMPLE_BYTES)
+def _detect_delimiter(stream: IO[bytes]) -> str:
+    """Separator wybrany tak samo jak w walidacji (IAP-80): z pierwszej niepustej linii."""
+    sample_bytes = stream.read(HEADER_SAMPLE_BYTES)
     if isinstance(sample_bytes, str):  # ochronnie; storage otwiera pliki binarnie
         sample = sample_bytes
     else:
         # errors="ignore" tylko dla próbki: ucięty znak wielobajtowy na końcu nie jest błędem.
         sample = sample_bytes.decode(CSV_ENCODING, errors="ignore")
-    header_and_some_rows = "\n".join(sample.splitlines()[:50])
-    if not header_and_some_rows.strip():
+    # newline="" dzieli linie tak jak walidacja (tylko \n, \r\n i \r)
+    header_line = next(
+        (line for line in io.StringIO(sample, newline="") if line.strip()), None
+    )
+    if header_line is None:
         return DEFAULT_DELIMITER
-    try:
-        return csv.Sniffer().sniff(header_and_some_rows, delimiters=CANDIDATE_DELIMITERS).delimiter
-    except csv.Error:
-        return DEFAULT_DELIMITER
+    return detect_delimiter(header_line)
 
 
 def _rewind(stream: IO[bytes]) -> None:

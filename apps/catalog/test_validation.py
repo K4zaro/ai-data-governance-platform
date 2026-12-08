@@ -108,6 +108,25 @@ class ValidateDatasetCsvTests(SimpleTestCase):
     def test_blank_header_name(self) -> None:
         self.assertRejected(upload(b"a,,c\n1,2,3\n"), "corrupted")
 
+    # IAP-80: zduplikowane nazwy kolumn
+    def test_duplicate_column_name_is_rejected(self) -> None:
+        error = self.assertRejected(upload(b"id,email,email\n1,a,b\n"), "duplicate_column")
+        self.assertIn("zduplikowaną nazwę kolumny", error.message)
+        self.assertIn("„email”", error.message)
+
+    def test_duplicate_differing_only_by_spaces_is_rejected(self) -> None:
+        error = self.assertRejected(upload(b"id; nazwa;nazwa \n1;a;b\n"), "duplicate_column")
+        self.assertIn("„nazwa”", error.message)
+
+    def test_duplicate_differing_only_by_case_is_rejected(self) -> None:
+        # Do potwierdzenia z PO: porównanie bez rozróżniania wielkości liter.
+        error = self.assertRejected(upload(b"id,Email,email\n1,a,b\n"), "duplicate_column")
+        self.assertIn("„email”", error.message)
+
+    def test_similar_but_different_names_are_accepted(self) -> None:
+        info = validate_dataset_csv(upload(b"email,email_2,e mail\n1,2,3\n"))
+        self.assertEqual(info.columns, ["email", "email_2", "e mail"])
+
 
 @override_settings(DATASET_MAX_UPLOAD_BYTES=10 * 1024 * 1024)
 class LargeFileTests(SimpleTestCase):
