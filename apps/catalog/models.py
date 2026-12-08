@@ -1,6 +1,7 @@
 import uuid
 
 from django.conf import settings
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 
@@ -89,12 +90,30 @@ class DatasetColumn(models.Model):
         blank=True,
         help_text="NULL = jeszcze nie sklasyfikowano",
     )
+    detection_confidence = models.FloatField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0.0), MaxValueValidator(1.0)],
+        help_text=(
+            "Odsetek niepustych wartości pasujących do wzorca rozpoznanego typu (0-1). "
+            "NULL = brak pomiaru na wartościach (dopasowanie tylko po nazwie, INTERNAL, "
+            "klasyfikacja ręczna albo jeszcze nie sklasyfikowano)."
+        ),
+    )
 
     class Meta:
         db_table = "dataset_columns"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(detection_confidence__isnull=True)
+                | models.Q(detection_confidence__gte=0.0, detection_confidence__lte=1.0),
+                name="dataset_column_confidence_0_1",
+            )
+        ]
 
     def __str__(self):
         return f"{self.name} ({self.classification or 'niesklasyfikowana'})"
+
 
 class DatasetAssignment(models.Model):
     class Role(models.TextChoices):

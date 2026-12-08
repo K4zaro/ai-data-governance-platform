@@ -13,7 +13,11 @@
     <a class="btn btn-outline-secondary" href="{% url 'catalog:dataset_detail' dataset.pk %}">{% trans "Karta zbioru" %}</a>
     <a class="btn btn-outline-secondary" href="{% url 'catalog:dataset_versions' dataset.pk %}">{% trans "Historia wersji" %}</a>
     {% if can_upload_version %}
-        <a class="btn btn-outline-primary" href="{% url 'catalog:dataset_new_version' dataset.pk %}">{% trans "Wgraj nową wersję" %}</a>
+        {% if accepts_new_versions %}
+            <a class="btn btn-outline-primary" href="{% url 'catalog:dataset_new_version' dataset.pk %}">{% trans "Wgraj nową wersję" %}</a>
+        {% else %}
+            <span class="text-body-secondary small">{% trans "Zbiór jest zarchiwizowany – nowe wersje nie są przyjmowane." %}</span>
+        {% endif %}
     {% endif %}
 </p>
 

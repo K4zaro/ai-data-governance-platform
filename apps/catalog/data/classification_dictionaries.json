@@ -1,0 +1,61 @@
+{
+  "_opis": [
+    "Słowniki nazw kolumn dla automatycznej klasyfikacji (IAP-11, FR-1.3).",
+    "Klucz kategorii trafia do DatasetColumn.detected_type.",
+    "Dopasowanie po słowach nazwy kolumny: nazwa jest dzielona na słowa (snake_case, camelCase, spacje, myślniki),",
+    "zamieniana na małe litery bez polskich znaków. Wpis pasuje, gdy jego słowa występują w nazwie kolejno.",
+    "Gwiazdka na końcu wpisu oznacza prefiks ostatniego słowa, np. 'diagnoz*' pasuje do 'diagnoza' i 'diagnozy'.",
+    "Kategorie 'sensitive' (art. 9 RODO) mają pierwszeństwo przed 'pii'. Przy kilku pasujących wpisach wygrywa najdłuższy.",
+    "Znak '=' na początku wpisu oznacza całą nazwę kolumny, np. '=ip' pasuje do 'ip', ale nie do 'ip_serwera'.",
+    "Sekcja 'ignore': nazwy, które pasują do słownika 'pii', ale nie są danymi osobowymi (np. adres_url); nie dają PII po nazwie."
+  ],
+  "sensitive": {
+    "HEALTH": [
+      "zdrowi*", "stan_zdrowia", "chorob*", "diagnoz*", "schorzen*", "niepelnosprawn*",
+      "dokumentacja_medyczna", "leczeni*", "diagnosis", "disease*", "medical_condition", "medical_history",
+      "disabilit*", "=health", "health_status", "health_condition", "health_data", "stan_zdrowotny"
+    ],
+    "RELIGION": ["wyznani*", "religi*", "wiara", "religion", "religious", "faith"],
+    "PHILOSOPHICAL_BELIEF": [
+      "swiatopoglad*", "przekonania_filozoficzne", "przekonania_swiatopogladowe", "philosophical*",
+      "worldview"
+    ],
+    "ETHNIC_ORIGIN": [
+      "pochodzenie_etniczne", "pochodzenie_rasowe", "przynaleznosc_etniczna", "etniczn*", "ethnic*",
+      "racial_origin"
+    ],
+    "POLITICAL_OPINION": ["poglad*", "polityczn*", "partia_polityczna", "przynaleznosc_partyjna", "political*"],
+    "TRADE_UNION": [
+      "zwiazek_zawodowy", "zwiazki_zawodowe", "zwiazku_zawodowego", "trade_union", "union_member*"
+    ],
+    "SEXUAL_ORIENTATION": ["orientacja_seksualna", "seksualn*", "sexual*", "sex_life"],
+    "GENETIC": ["genetyczn*", "genotyp*", "dna", "genetic*"],
+    "BIOMETRIC": ["biometr*", "odcisk_palca", "odciski_palcow", "fingerprint*", "face_template"]
+  },
+  "pii": {
+    "PESEL": ["pesel"],
+    "NIP": ["nip", "nr_nip", "numer_nip", "tax_id"],
+    "EMAIL": ["email", "e_mail", "mail", "adres_email", "adres_e_mail"],
+    "PHONE": [
+      "telefon*", "tel", "nr_tel", "komorka", "phone*", "msisdn", "telephone*", "mobile_phone*",
+      "mobile_number", "mobile_no", "=mobile", "komorkow*", "nr_kontaktowy", "numer_kontaktowy"
+    ],
+    "BANK_ACCOUNT": [
+      "nr_konta", "numer_konta", "konto_bankowe", "rachunek_bankowy", "nr_rachunku", "numer_rachunku", "iban",
+      "nrb", "bank_account", "account_number"
+    ],
+    "FIRST_NAME": ["imie", "imiona", "drugie_imie", "first_name", "firstname", "given_name"],
+    "LAST_NAME": ["nazwisko", "nazwisko_rodowe", "last_name", "lastname", "surname", "family_name"],
+    "FULL_NAME": ["imie_i_nazwisko", "imie_nazwisko", "full_name", "fullname"],
+    "ADDRESS": [
+      "adres", "adres_zamieszkania", "ulica", "nr_domu", "nr_mieszkania", "kod_pocztowy", "address", "street",
+      "postal_code", "zip_code"
+    ],
+    "BIRTH_DATE": ["data_urodzenia", "birth_date", "birthdate", "date_of_birth", "dob"],
+    "ID_DOCUMENT": [
+      "nr_dowodu", "numer_dowodu", "dowod_osobisty", "seria_dowodu", "paszport", "nr_paszportu", "passport*"
+    ],
+    "IP_ADDRESS": ["adres_ip", "=ip", "ip_address", "ip_addr"]
+  },
+  "ignore": ["adres_url", "adres_www", "adres_strony", "adres_strony_www"]
+}

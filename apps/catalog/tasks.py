@@ -10,12 +10,14 @@ from celery import shared_task
 from django.db import transaction
 
 from apps.catalog.models import DatasetColumn, DatasetVersion
-from apps.catalog.profiling import ProfilingError, profile_csv
+from apps.catalog.profiling import ColumnProfile, ProfilingError, profile_csv
 from apps.catalog.storage import open_dataset_file
 
 logger = logging.getLogger(__name__)
 
 Status = DatasetVersion.ProcessingStatus
+ClassifiedBy = DatasetColumn.ClassifiedBy
+PERSONAL_DATA = frozenset({DatasetColumn.Classification.PII, DatasetColumn.Classification.SENSITIVE})
 
 FILE_MISSING_ERROR = "Plik zbioru nie istnieje w magazynie."
 UNEXPECTED_ERROR = "Nieoczekiwany błąd przetwarzania pliku ({error_type})."
@@ -23,7 +25,7 @@ UNEXPECTED_ERROR = "Nieoczekiwany błąd przetwarzania pliku ({error_type})."
 
 @shared_task
 def profile_dataset_version(version_id: int) -> str | None:
-    """Profiluje wersję zbioru: zapisuje liczbę wierszy oraz kolumny (nazwa, typ).
+    """Profiluje wersję zbioru: zapisuje liczbę wierszy oraz kolumny (nazwa, typ, klasyfikacja).
 
     Statusy (IAP-72): PENDING -> RUNNING -> DONE albo FAILED.
       * DONE: ``row_count`` i ``DatasetColumn`` zapisane w jednej transakcji.
@@ -32,7 +34,8 @@ def profile_dataset_version(version_id: int) -> str | None:
     Zadanie uruchamia się tylko dla wersji w stanie PENDING, więc ponowne dostarczenie
     tej samej wiadomości przez brokera niczego nie nadpisze. Do bazy i logów trafiają
     wyłącznie identyfikatory, liczby, nazwy kolumn i typy, nigdy wartości z pliku.
-    Klasyfikacja PII/SENSITIVE to IAP-11.
+    Klasyfikacja (IAP-11): każda kolumna dostaje ``classification`` i ``classified_by=AUTO``;
+    ``contains_pii`` jest ustawiane, gdy co najmniej jedna kolumna to PII albo SENSITIVE.
 
     Zwraca końcowy status albo ``None``, gdy zadanie zostało pominięte.
     """
@@ -53,13 +56,14 @@ def profile_dataset_version(version_id: int) -> str | None:
             profile = profile_csv(stream)
         with transaction.atomic():
             DatasetColumn.objects.filter(version_id=version_id).delete()
-            DatasetColumn.objects.bulk_create(
-                DatasetColumn(version_id=version_id, name=column.name, dtype=column.dtype)
-                for column in profile.columns
+            columns = DatasetColumn.objects.bulk_create(
+                _column_from_profile(version_id, column) for column in profile.columns
             )
+            contains_pii = any(column.classification in PERSONAL_DATA for column in columns)
             DatasetVersion.objects.filter(pk=version_id).update(
                 processing_status=Status.DONE,
                 row_count=profile.row_count,
+                contains_pii=contains_pii,
                 processing_error="",
             )
     except ProfilingError as exc:
@@ -70,12 +74,25 @@ def profile_dataset_version(version_id: int) -> str | None:
         return _mark_failed(version_id, UNEXPECTED_ERROR.format(error_type=type(exc).__name__))
 
     logger.info(
-        "Profilowanie wersji zbioru id=%s: DONE (wiersze=%s, kolumny=%s).",
+        "Profilowanie wersji zbioru id=%s: DONE (wiersze=%s, kolumny=%s, kolumny PII/SENSITIVE=%s).",
         version_id,
         profile.row_count,
         len(profile.columns),
+        sum(column.classification in PERSONAL_DATA for column in profile.columns),
     )
     return Status.DONE
+
+
+def _column_from_profile(version_id: int, column: ColumnProfile) -> DatasetColumn:
+    return DatasetColumn(
+        version_id=version_id,
+        name=column.name,
+        dtype=column.dtype,
+        classification=column.classification,
+        detected_type=column.detected_type,
+        detection_confidence=column.detection_confidence,
+        classified_by=ClassifiedBy.AUTO if column.classification else None,
+    )
 
 
 def _mark_failed(version_id: int, reason: str) -> str:
@@ -88,6 +105,7 @@ def _mark_failed(version_id: int, reason: str) -> str:
         DatasetVersion.objects.filter(pk=version_id).update(
             processing_status=Status.FAILED,
             row_count=None,
+            contains_pii=False,
             processing_error=reason,
         )
     logger.error("Profilowanie wersji zbioru id=%s: FAILED (%s).", version_id, reason)

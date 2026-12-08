@@ -1,8 +1,9 @@
-"""Profil kolumn pliku CSV (IAP-70 / IAP-71): liczba wierszy oraz nazwa i typ każdej kolumny.
+"""Profil kolumn pliku CSV (IAP-70 / IAP-71): liczba wierszy oraz nazwa, typ i klasyfikacja
+każdej kolumny (klasyfikacja: IAP-11, moduł ``classification``).
 
 Moduł nie zna bazy ani Celery: dostaje otwarty plik binarny i zwraca ``CsvProfile``.
-Zwracany profil zawiera wyłącznie metadane (nazwy kolumn, typy, liczbę wierszy), nigdy
-wartości komórek (NFR-1). Klasyfikacja PII/SENSITIVE jest poza zakresem (IAP-11).
+Zwracany profil zawiera wyłącznie metadane (nazwy kolumn, typy, liczbę wierszy, klasyfikację),
+nigdy wartości komórek (NFR-1).
 """
 from __future__ import annotations
 
@@ -12,6 +13,8 @@ from dataclasses import dataclass, field
 from typing import IO
 
 import pandas as pd
+
+from apps.catalog.classification import classify_column
 
 # Typy logiczne zapisywane w DatasetColumn.dtype (niezależne od wewnętrznych typów pandas).
 DTYPE_INTEGER = "integer"
@@ -42,6 +45,9 @@ class ProfilingError(Exception):
 class ColumnProfile:
     name: str
     dtype: str
+    classification: str | None = None  # None = nie sklasyfikowano
+    detected_type: str = ""
+    detection_confidence: float | None = None
 
 
 @dataclass(frozen=True)
@@ -80,17 +86,36 @@ def profile_csv(stream: IO[bytes]) -> CsvProfile:
     if frame.shape[1] == 0:
         raise ProfilingError("Plik nie zawiera żadnej kolumny.")
 
-    columns = [
-        ColumnProfile(name=_clean_column_name(name), dtype=infer_dtype(frame[name]))
-        for name in frame.columns
-    ]
+    columns = [_profile_column(name, frame[name]) for name in frame.columns]
     return CsvProfile(row_count=int(frame.shape[0]), columns=columns)
+
+
+def _profile_column(raw_name: object, values: pd.Series) -> ColumnProfile:
+    name = _clean_column_name(raw_name)
+    present = present_values(values)
+    dtype = _dtype_of_present(present)
+    result = classify_column(name, present, dtype=dtype)
+    return ColumnProfile(
+        name=name,
+        dtype=dtype,
+        classification=result.classification,
+        detected_type=result.detected_type,
+        detection_confidence=result.confidence,
+    )
+
+
+def present_values(values: pd.Series) -> pd.Series:
+    """Niepuste wartości kolumny (po obcięciu spacji), bez zapisów braku z ``MISSING_TOKENS``."""
+    text = values.astype(str).str.strip()
+    return text[~text.str.lower().isin(MISSING_TOKENS)]
 
 
 def infer_dtype(values: pd.Series) -> str:
     """Wyznacza typ logiczny kolumny na podstawie jej wartości tekstowych."""
-    text = values.astype(str).str.strip()
-    present = text[~text.str.lower().isin(MISSING_TOKENS)]
+    return _dtype_of_present(present_values(values))
+
+
+def _dtype_of_present(present: pd.Series) -> str:
     if present.empty:
         return DTYPE_EMPTY
     if present.str.lower().isin(BOOLEAN_TOKENS).all():
