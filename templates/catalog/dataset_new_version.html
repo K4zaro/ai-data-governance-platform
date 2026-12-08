@@ -13,6 +13,6 @@
     {% csrf_token %}
     {% include 'catalog/_form_fields.html' %}
     <button class="btn btn-primary" type="submit">{% trans "Wgraj wersję" %}</button>
-    <a class="btn btn-link" href="{% url 'catalog:dataset_assignments' dataset.pk %}">{% trans "Anuluj" %}</a>
+    <a class="btn btn-link" href="{% url 'catalog:dataset_detail' dataset.pk %}">{% trans "Anuluj" %}</a>
 </form>
 {% endblock %}

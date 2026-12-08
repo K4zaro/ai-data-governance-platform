@@ -1,0 +1,106 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{{ dataset.name }} | Data Governance{% endblock %}
+
+{% block content %}
+<nav aria-label="{% trans 'Ścieżka' %}">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item"><a href="{% url 'catalog:dataset_list' %}">{% trans "Katalog" %}</a></li>
+        <li class="breadcrumb-item active" aria-current="page">{{ dataset.name }}</li>
+    </ol>
+</nav>
+
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+    <h1 class="h3 mb-0">{{ dataset.name }}</h1>
+    <span class="badge text-bg-{% if dataset.status == 'ACTIVE' %}success{% else %}secondary{% endif %}">{{ dataset.get_status_display }}</span>
+</div>
+{% if dataset.description %}<p class="mb-2">{{ dataset.description }}</p>{% endif %}
+{% if dataset.tags %}
+    <p class="mb-3">{% for tag in dataset.tags %}<span class="badge text-bg-light border me-1">{{ tag }}</span>{% endfor %}</p>
+{% endif %}
+
+<p>
+    <a class="btn btn-outline-secondary" href="{% url 'catalog:dataset_assignments' dataset.pk %}">{% trans "Właściciele i Stewardzi" %}</a>
+    <a class="btn btn-outline-secondary" href="{% url 'catalog:dataset_versions' dataset.pk %}">{% trans "Historia wersji" %}</a>
+    {% if can_upload_version %}
+        {% if accepts_new_versions %}
+            <a class="btn btn-outline-primary" href="{% url 'catalog:dataset_new_version' dataset.pk %}">{% trans "Wgraj nową wersję" %}</a>
+        {% else %}
+            <span class="text-body-secondary small">{% trans "Zbiór jest zarchiwizowany – nowe wersje nie są przyjmowane." %}</span>
+        {% endif %}
+    {% endif %}
+</p>
+
+<h2 class="h5 mt-4">{% trans "Wersje" %}</h2>
+{% if versions %}
+    <div class="table-responsive">
+        <table class="table table-sm align-middle">
+            <caption class="visually-hidden">{% trans "Wersje zbioru od najnowszej" %}</caption>
+            <thead>
+                <tr>
+                    <th scope="col">{% trans "Wersja" %}</th>
+                    <th scope="col">{% trans "Autor" %}</th>
+                    <th scope="col">{% trans "Data wgrania" %}</th>
+                    <th scope="col">{% trans "Wiersze" %}</th>
+                    <th scope="col">{% trans "Przetwarzanie" %}</th>
+                    <th scope="col"><span class="visually-hidden">{% trans "Kolumny" %}</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for version in versions %}
+                    <tr{% if version == selected %} class="table-active"{% endif %}>
+                        <th scope="row">{{ version.version_no }}</th>
+                        <td>{{ version.uploaded_by.username|default:"–" }}</td>
+                        <td>{{ version.uploaded_at|date:"d.m.Y H:i" }}</td>
+                        <td>{{ version.row_count|default_if_none:"–" }}</td>
+                        <td>{{ version.get_processing_status_display }}</td>
+                        <td>
+                            {% if version == selected %}
+                                <span aria-current="true">{% trans "wybrana" %}</span>
+                            {% else %}
+                                <a href="?wersja={{ version.version_no }}">{% trans "Pokaż kolumny" %}</a>
+                            {% endif %}
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% else %}
+    <p class="alert alert-info" role="status">{% trans "Zbiór nie ma jeszcze żadnej wersji." %}</p>
+{% endif %}
+
+{% if selected %}
+    <h2 class="h5 mt-4">{% blocktrans with no=selected.version_no %}Kolumny wersji {{ no }}{% endblocktrans %}</h2>
+    {% if selected.processing_status == 'DONE' %}
+        {% if columns %}
+            <div class="table-responsive">
+                <table class="table table-sm align-middle">
+                    <caption class="visually-hidden">{% trans "Kolumny wybranej wersji z typem danych" %}</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">{% trans "Kolumna" %}</th>
+                            <th scope="col">{% trans "Typ danych" %}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for column in columns %}
+                            <tr>
+                                <td>{{ column.name }}</td>
+                                <td>{{ column.dtype_label }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <p class="alert alert-info" role="status">{% trans "Plik tej wersji nie ma kolumn." %}</p>
+        {% endif %}
+    {% elif selected.processing_status == 'FAILED' %}
+        <p class="alert alert-danger" role="status">{% trans "Przetwarzanie tej wersji zakończyło się błędem, więc lista kolumn nie jest dostępna." %}</p>
+    {% else %}
+        <p class="alert alert-secondary" role="status">{% trans "Plik jest jeszcze przetwarzany. Lista kolumn pojawi się po zakończeniu przetwarzania." %}</p>
+    {% endif %}
+{% endif %}
+{% endblock %}

@@ -10,6 +10,7 @@
 </p>
 
 <p>
+    <a class="btn btn-outline-secondary" href="{% url 'catalog:dataset_detail' dataset.pk %}">{% trans "Karta zbioru" %}</a>
     <a class="btn btn-outline-secondary" href="{% url 'catalog:dataset_versions' dataset.pk %}">{% trans "Historia wersji" %}</a>
     {% if can_upload_version %}
         {% if accepts_new_versions %}
