@@ -145,6 +145,9 @@ DATASET_STORAGE_ROOT = Path(
 
 DATASET_MAX_UPLOAD_BYTES = int(os.environ.get("DATASET_MAX_UPLOAD_MB", "50")) * 1024 * 1024
 
+# After how many minutes a version in PENDING/RUNNING is treated as stuck and re-queued (IAP-79).
+DATASET_PROFILING_STUCK_MINUTES = int(os.environ.get("DATASET_PROFILING_STUCK_MINUTES", "15"))
+
 STORAGES = {
     "default": {
         "BACKEND": "django.core.files.storage.FileSystemStorage",

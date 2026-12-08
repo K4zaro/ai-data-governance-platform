@@ -45,6 +45,11 @@ class DatasetVersion(models.Model):
         max_length=20, choices=ProcessingStatus.choices, default=ProcessingStatus.PENDING
     )
     processing_error = models.TextField(blank=True)
+    processing_started_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Początek profilowania (RUNNING); do wykrywania zawieszonych wersji (IAP-79)",
+    )
     uploaded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="uploaded_versions"
     )
