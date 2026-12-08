@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import tempfile
+from datetime import datetime
+from datetime import timezone as dt_timezone
 from pathlib import Path
 
 from django.conf import settings
@@ -9,9 +11,11 @@ from django.contrib.auth.models import Group
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.accounts.roles import Role
 from apps.catalog.models import Dataset, DatasetColumn, DatasetVersion
+from apps.catalog.profiling import DTYPE_FLOAT, DTYPE_INTEGER, DTYPE_STRING
 from apps.catalog.services import register_dataset
 from apps.catalog.tasks import profile_dataset_version
 
@@ -49,9 +53,10 @@ class DatasetDetailTests(TestCase):
             row_count=12,
             processing_status=Status.DONE,
         )
-        DatasetColumn.objects.create(version=cls.v1, name="kolumna_v1", dtype="int64")
-        DatasetColumn.objects.create(version=cls.v2, name="dochod", dtype="float64")
-        DatasetColumn.objects.create(version=cls.v2, name="wiek", dtype="int64")
+        DatasetColumn.objects.create(version=cls.v1, name="kolumna_v1", dtype=DTYPE_INTEGER)
+        DatasetColumn.objects.create(version=cls.v2, name="dochod", dtype=DTYPE_FLOAT)
+        DatasetColumn.objects.create(version=cls.v2, name="wiek", dtype=DTYPE_INTEGER)
+        DatasetColumn.objects.create(version=cls.v2, name="miasto", dtype=DTYPE_STRING)
         cls.url = reverse("catalog:dataset_detail", args=[cls.dataset.pk])
 
     def setUp(self) -> None:
@@ -82,19 +87,52 @@ class DatasetDetailTests(TestCase):
     def test_lists_versions_newest_first_with_author_and_status(self) -> None:
         response = self.client.get(self.url)
 
-        self.assertEqual([v.version_no for v in response.context["versions"]], [2, 1])
-        self.assertContains(response, "engineer")
-        self.assertContains(response, "owner")
-        self.assertContains(response, self.v2.uploaded_at.strftime("%d.%m.%Y"))
+        versions = response.context["versions"]
+        self.assertEqual([v.version_no for v in versions], [2, 1])
+        self.assertEqual([v.uploaded_by.username for v in versions], ["engineer", "owner"])
+        self.assertContains(response, timezone.localtime(self.v2.uploaded_at).strftime("%d.%m.%Y %H:%M"))
         self.assertContains(response, self.v1.get_processing_status_display())
+
+    def test_upload_date_is_shown_in_local_time(self) -> None:
+        late_utc = datetime(2026, 12, 7, 23, 30, tzinfo=dt_timezone.utc)
+        DatasetVersion.objects.filter(pk=self.v2.pk).update(uploaded_at=late_utc)
+
+        response = self.client.get(self.url)
+
+        self.assertContains(response, "08.12.2026 00:30")
 
     def test_shows_columns_of_latest_version_by_default(self) -> None:
         response = self.client.get(self.url)
 
         self.assertEqual(response.context["selected"], self.v2)
-        self.assertEqual([c.name for c in response.context["columns"]], ["dochod", "wiek"])
-        self.assertContains(response, "float64")
+        self.assertEqual([c.name for c in response.context["columns"]], ["dochod", "wiek", "miasto"])
         self.assertNotContains(response, "kolumna_v1")
+
+    def test_column_types_have_polish_labels(self) -> None:
+        response = self.client.get(self.url)
+
+        for label in ("liczba", "liczba całkowita", "tekst"):
+            with self.subTest(label=label):
+                self.assertContains(response, f"<td>{label}</td>", html=True)
+        for raw in (DTYPE_FLOAT, DTYPE_INTEGER, DTYPE_STRING):
+            with self.subTest(raw=raw):
+                self.assertNotContains(response, f"<td>{raw}</td>", html=True)
+
+    def test_unknown_dtype_is_shown_as_is(self) -> None:
+        DatasetColumn.objects.create(version=self.v2, name="inna", dtype="nowy_typ")
+
+        response = self.client.get(self.url)
+
+        self.assertContains(response, "<td>nowy_typ</td>", html=True)
+
+    def test_archived_dataset_hides_upload_link_for_owner(self) -> None:
+        Dataset.objects.filter(pk=self.dataset.pk).update(status=Dataset.Status.ARCHIVED)
+        self.client.force_login(self.owner)
+
+        response = self.client.get(self.url)
+
+        self.assertNotContains(response, reverse("catalog:dataset_new_version", args=[self.dataset.pk]))
+        self.assertContains(response, "Zbiór jest zarchiwizowany")
 
     def test_shows_columns_of_selected_version(self) -> None:
         response = self.client.get(self.url, {"wersja": 1})

@@ -16,6 +16,7 @@ from apps.audit.models import AuditAction
 from apps.audit.services import log_audit_event
 
 from .forms import AssignmentForm, DatasetUploadForm, NewVersionForm
+from .profiling import DTYPE_LABELS
 from .models import Dataset, DatasetAssignment, DatasetVersion
 from .services import (
     ARCHIVED_MESSAGE,
@@ -89,12 +90,15 @@ def dataset_detail(request, pk):
     columns = []
     if selected is not None and selected.processing_status == DatasetVersion.ProcessingStatus.DONE:
         columns = list(selected.columns.order_by("pk").only("name", "dtype"))
+        for column in columns:
+            column.dtype_label = DTYPE_LABELS.get(column.dtype, column.dtype)
     context = {
         "dataset": dataset,
         "versions": versions,
         "selected": selected,
         "columns": columns,
         "can_upload_version": can_upload_version(request.user, dataset),
+        "accepts_new_versions": accepts_new_versions(dataset),
     }
     return render(request, "catalog/dataset_detail.html", context)
 
@@ -261,7 +265,7 @@ def dataset_new_version(request, pk):
                     f"Wgrano wersję {version.version_no} zbioru „{dataset.name}”. "
                     "Profilowanie kolumn zostało zlecone.",
                 )
-                return redirect("catalog:dataset_versions", pk=dataset.pk)
+                return redirect("catalog:dataset_detail", pk=dataset.pk)
     else:
         form = NewVersionForm()
     current = dataset.versions.order_by("-version_no").first()
