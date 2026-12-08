@@ -1,0 +1,88 @@
+{% load i18n %}
+{% comment %}
+Sekcja wersji i kolumn karty zbioru (IAP-75, IAP-76).
+Dopóki któraś wersja jest w PENDING albo RUNNING, sekcja odpytuje serwer co 3 s.
+Bez zmiany statusów serwer odpowiada 204 i sekcja nie jest podmieniana.
+Fragment w stanie końcowym (DONE, FAILED) nie ma hx-trigger, więc odpytywanie się zatrzymuje.
+{% endcomment %}
+<div id="versions-panel"{% if processing %}
+     hx-get="{% url 'catalog:dataset_processing' dataset.pk %}?stan={{ state|urlencode }}{% if selected %}&amp;wersja={{ selected.version_no }}{% endif %}"
+     hx-trigger="every 3s"
+     hx-swap="outerHTML"{% endif %}>
+    <h2 class="h5 mt-4">{% trans "Wersje" %}</h2>
+    {% if versions %}
+        <div class="table-responsive">
+            <table class="table table-sm align-middle">
+                <caption class="visually-hidden">{% trans "Wersje zbioru od najnowszej" %}</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">{% trans "Wersja" %}</th>
+                        <th scope="col">{% trans "Autor" %}</th>
+                        <th scope="col">{% trans "Data wgrania" %}</th>
+                        <th scope="col">{% trans "Wiersze" %}</th>
+                        <th scope="col">{% trans "Przetwarzanie" %}</th>
+                        <th scope="col"><span class="visually-hidden">{% trans "Kolumny" %}</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for version in versions %}
+                        <tr{% if version == selected %} class="table-active"{% endif %}>
+                            <th scope="row">{{ version.version_no }}</th>
+                            <td>{{ version.uploaded_by.username|default:"–" }}</td>
+                            <td>{{ version.uploaded_at|date:"d.m.Y H:i" }}</td>
+                            <td>{{ version.row_count|default_if_none:"–" }}</td>
+                            <td>{{ version.get_processing_status_display }}</td>
+                            <td>
+                                {% if version == selected %}
+                                    <span aria-current="true">{% trans "wybrana" %}</span>
+                                {% else %}
+                                    <a href="?wersja={{ version.version_no }}">{% trans "Pokaż kolumny" %}</a>
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="alert alert-info" role="status">{% trans "Zbiór nie ma jeszcze żadnej wersji." %}</p>
+    {% endif %}
+
+    {% if selected %}
+        <h2 class="h5 mt-4">{% blocktrans with no=selected.version_no %}Kolumny wersji {{ no }}{% endblocktrans %}</h2>
+        {% if selected.processing_status == 'DONE' %}
+            {% if columns %}
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle">
+                        <caption class="visually-hidden">{% trans "Kolumny wybranej wersji z typem danych" %}</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">{% trans "Kolumna" %}</th>
+                                <th scope="col">{% trans "Typ danych" %}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for column in columns %}
+                                <tr>
+                                    <td>{{ column.name }}</td>
+                                    <td>{{ column.dtype_label }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <p class="alert alert-info" role="status">{% trans "Plik tej wersji nie ma kolumn." %}</p>
+            {% endif %}
+        {% elif selected.processing_status == 'FAILED' %}
+            <div class="alert alert-danger" role="status">
+                <p class="mb-1">{% trans "Przetwarzanie tej wersji zakończyło się błędem, więc lista kolumn nie jest dostępna." %}</p>
+                {% if selected.processing_error %}<p class="mb-0">{% trans "Przyczyna" %}: {{ selected.processing_error }}</p>{% endif %}
+            </div>
+        {% else %}
+            <p class="alert alert-secondary" role="status">
+                <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>{% trans "Plik jest jeszcze przetwarzany. Lista kolumn pojawi się po zakończeniu przetwarzania, bez przeładowania strony." %}
+            </p>
+        {% endif %}
+    {% endif %}
+</div>
