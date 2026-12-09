@@ -77,16 +77,25 @@ def _iter_text_lines(uploaded_file) -> Iterator[str]:
         yield pending
 
 
+def detect_delimiter(header_line: str) -> str:
+    """Wybiera separator na podstawie linii nagłówka: ten z ``ALLOWED_DELIMITERS``,
+    który daje więcej kolumn (przy remisie przecinek).
+
+    Używane przez walidację i przez profilowanie (IAP-80), żeby oba miejsca
+    zawsze czytały plik tym samym separatorem.
+    """
+    return max(
+        ALLOWED_DELIMITERS,
+        key=lambda d: len(next(csv.reader([header_line], delimiter=d), [])),
+    )
+
+
 def _check_structure(lines: Iterator[str]) -> CsvFileInfo:
     header_line = next((line for line in lines if line.strip()), None)
     if header_line is None:
         raise ValidationError("Plik jest pusty.", code="empty")
 
-    # separator wykrywamy z nagłówka: wygrywa ten, który daje więcej kolumn
-    delimiter = max(
-        ALLOWED_DELIMITERS,
-        key=lambda d: len(next(csv.reader([header_line], delimiter=d), [])),
-    )
+    delimiter = detect_delimiter(header_line)
     reader = csv.reader(itertools.chain([header_line], lines), delimiter=delimiter)
     header = next(reader)
     if len(header) < 2:
@@ -98,6 +107,7 @@ def _check_structure(lines: Iterator[str]) -> CsvFileInfo:
     columns = [name.strip() for name in header]
     if any(not name for name in columns):
         raise ValidationError("Nagłówek zawiera pustą nazwę kolumny.", code="corrupted")
+    _check_duplicate_columns(columns)
 
     data_rows = 0
     for row in reader:
@@ -115,3 +125,21 @@ def _check_structure(lines: Iterator[str]) -> CsvFileInfo:
             "Plik nie zawiera wierszy danych (jest tylko nagłówek).", code="empty"
         )
     return CsvFileInfo(delimiter=delimiter, columns=columns)
+
+
+def _check_duplicate_columns(columns: list[str]) -> None:
+    """Odrzuca nagłówek z powtórzoną nazwą kolumny (IAP-80).
+
+    Nazwy są już obcięte ze spacji; porównanie ignoruje wielkość liter
+    („Email” i „email” to duplikat). Bez tej kontroli pandas zmieniłby
+    drugą nazwę na „email.1” i taka nazwa trafiłaby do bazy.
+    """
+    seen: set[str] = set()
+    for name in columns:
+        key = name.casefold()
+        if key in seen:
+            raise ValidationError(
+                f"Nagłówek zawiera zduplikowaną nazwę kolumny: „{name}”.",
+                code="duplicate_column",
+            )
+        seen.add(key)

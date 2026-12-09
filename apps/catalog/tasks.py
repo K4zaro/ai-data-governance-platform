@@ -7,7 +7,9 @@ from __future__ import annotations
 import logging
 
 from celery import shared_task
+from celery.signals import worker_ready
 from django.db import transaction
+from django.utils import timezone
 
 from apps.catalog.models import DatasetColumn, DatasetVersion
 from apps.catalog.profiling import ColumnProfile, ProfilingError, profile_csv
@@ -32,15 +34,20 @@ def profile_dataset_version(version_id: int) -> str | None:
       * FAILED: zapisana przyczyna w ``processing_error``; żadnych kolumn ani ``row_count``
         (brak częściowego wyniku).
     Zadanie uruchamia się tylko dla wersji w stanie PENDING, więc ponowne dostarczenie
-    tej samej wiadomości przez brokera niczego nie nadpisze. Do bazy i logów trafiają
+    tej samej wiadomości przez brokera niczego nie nadpisze.
+    Przebieg zapisuje wynik tylko wtedy, gdy wersja jest nadal "jego": RUNNING z tym samym
+    ``processing_started_at``, który ustawił na starcie (IAP-79). Jeśli w międzyczasie
+    ``requeue_stuck_versions`` cofnęło wersję do PENDING i ruszył nowy przebieg, stary
+    niczego nie zapisuje (ani statusu, ani kolumn) i tylko loguje pominięcie. Do bazy i logów trafiają
     wyłącznie identyfikatory, liczby, nazwy kolumn i typy, nigdy wartości z pliku.
     Klasyfikacja (IAP-11): każda kolumna dostaje ``classification`` i ``classified_by=AUTO``;
     ``contains_pii`` jest ustawiane, gdy co najmniej jedna kolumna to PII albo SENSITIVE.
 
     Zwraca końcowy status albo ``None``, gdy zadanie zostało pominięte.
     """
+    started_at = timezone.now()
     started = DatasetVersion.objects.filter(pk=version_id, processing_status=Status.PENDING).update(
-        processing_status=Status.RUNNING, processing_error=""
+        processing_status=Status.RUNNING, processing_error="", processing_started_at=started_at
     )
     if not started:
         logger.warning(
@@ -55,23 +62,30 @@ def profile_dataset_version(version_id: int) -> str | None:
         with open_dataset_file(version.file_path, mode="rb") as stream:
             profile = profile_csv(stream)
         with transaction.atomic():
-            DatasetColumn.objects.filter(version_id=version_id).delete()
-            columns = DatasetColumn.objects.bulk_create(
-                _column_from_profile(version_id, column) for column in profile.columns
-            )
-            contains_pii = any(column.classification in PERSONAL_DATA for column in columns)
-            DatasetVersion.objects.filter(pk=version_id).update(
+            # Najpierw status (warunkowo), potem kolumny: UPDATE blokuje wiersz wersji do końca
+            # transakcji, więc nikt nie cofnie jej do PENDING między sprawdzeniem a zapisem kolumn.
+            owned = _owned_by(version_id, started_at).update(
                 processing_status=Status.DONE,
                 row_count=profile.row_count,
-                contains_pii=contains_pii,
+                contains_pii=any(column.classification in PERSONAL_DATA for column in profile.columns),
                 processing_error="",
             )
+            if not owned:
+                raise _Superseded
+            DatasetColumn.objects.filter(version_id=version_id).delete()
+            DatasetColumn.objects.bulk_create(
+                _column_from_profile(version_id, column) for column in profile.columns
+            )
+    except _Superseded:
+        return _log_superseded(version_id)
     except ProfilingError as exc:
-        return _mark_failed(version_id, str(exc))
+        return _mark_failed(version_id, started_at, str(exc))
     except FileNotFoundError:
-        return _mark_failed(version_id, FILE_MISSING_ERROR)
+        return _mark_failed(version_id, started_at, FILE_MISSING_ERROR)
     except Exception as exc:  # noqa: BLE001 - każdy błąd kończy się statusem FAILED
-        return _mark_failed(version_id, UNEXPECTED_ERROR.format(error_type=type(exc).__name__))
+        return _mark_failed(
+            version_id, started_at, UNEXPECTED_ERROR.format(error_type=type(exc).__name__)
+        )
 
     logger.info(
         "Profilowanie wersji zbioru id=%s: DONE (wiersze=%s, kolumny=%s, kolumny PII/SENSITIVE=%s).",
@@ -81,6 +95,25 @@ def profile_dataset_version(version_id: int) -> str | None:
         sum(column.classification in PERSONAL_DATA for column in profile.columns),
     )
     return Status.DONE
+
+
+class _Superseded(Exception):
+    """Wersję przejął nowszy przebieg; wycofuje transakcję tego przebiegu."""
+
+
+def _owned_by(version_id: int, started_at):
+    """Wersja, o ile nadal jest RUNNING w przebiegu rozpoczętym o ``started_at``."""
+    return DatasetVersion.objects.filter(
+        pk=version_id, processing_status=Status.RUNNING, processing_started_at=started_at
+    )
+
+
+def _log_superseded(version_id: int) -> None:
+    logger.warning(
+        "Pominięto zapis wyniku profilowania wersji zbioru id=%s: wersję przejął nowszy przebieg.",
+        version_id,
+    )
+    return None
 
 
 def _column_from_profile(version_id: int, column: ColumnProfile) -> DatasetColumn:
@@ -95,18 +128,42 @@ def _column_from_profile(version_id: int, column: ColumnProfile) -> DatasetColum
     )
 
 
-def _mark_failed(version_id: int, reason: str) -> str:
+def _mark_failed(version_id: int, started_at, reason: str) -> str | None:
     """Zapisuje FAILED z przyczyną i usuwa ewentualny częściowy wynik.
 
-    Celowo bez ``exc_info``: treść wyjątku i traceback mogą zawierać wartości z pliku.
+    Tylko gdy wersja nadal należy do tego przebiegu (patrz ``_owned_by``); inaczej nic nie
+    zmienia i zwraca ``None``. Celowo bez ``exc_info``: treść wyjątku i traceback mogą
+    zawierać wartości z pliku.
     """
-    with transaction.atomic():
-        DatasetColumn.objects.filter(version_id=version_id).delete()
-        DatasetVersion.objects.filter(pk=version_id).update(
-            processing_status=Status.FAILED,
-            row_count=None,
-            contains_pii=False,
-            processing_error=reason,
-        )
+    try:
+        with transaction.atomic():
+            owned = _owned_by(version_id, started_at).update(
+                processing_status=Status.FAILED,
+                row_count=None,
+                contains_pii=False,
+                processing_error=reason,
+            )
+            if not owned:
+                raise _Superseded
+            DatasetColumn.objects.filter(version_id=version_id).delete()
+    except _Superseded:
+        return _log_superseded(version_id)
     logger.error("Profilowanie wersji zbioru id=%s: FAILED (%s).", version_id, reason)
     return Status.FAILED
+
+
+@worker_ready.connect
+def requeue_stuck_versions_on_worker_ready(sender=None, **kwargs) -> None:
+    """IAP-79: po starcie workera ponawia profilowanie wersji zawieszonych w PENDING/RUNNING.
+
+    Błąd (np. baza chwilowo niedostępna) jest tylko logowany - nie może zatrzymać workera.
+    """
+    from apps.catalog.recovery import requeue_stuck_versions
+
+    try:
+        requeue_stuck_versions()
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "Nie udało się ponowić profilowania zawieszonych wersji przy starcie workera (%s).",
+            type(exc).__name__,
+        )
