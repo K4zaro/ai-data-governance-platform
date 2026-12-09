@@ -37,7 +37,6 @@ DTYPE_LABELS = {
 
 CSV_ENCODING = "utf-8-sig"  # UTF-8, opcjonalny BOM (pliki z Excela)
 DEFAULT_DELIMITER = ","
-HEADER_SAMPLE_BYTES = 64 * 1024  # tyle bajtów czytamy, żeby znaleźć linię nagłówka
 MAX_COLUMN_NAME_LENGTH = 255  # DatasetColumn.name
 
 # Zgodnie z regułą kompletności: puste = NULL, NaN, pusty ciąg (+ typowe zapisy braku).
@@ -151,16 +150,14 @@ def _looks_like_datetime(present: pd.Series) -> bool:
 
 def _detect_delimiter(stream: IO[bytes]) -> str:
     """Separator wybrany tak samo jak w walidacji (IAP-80): z pierwszej niepustej linii."""
-    sample_bytes = stream.read(HEADER_SAMPLE_BYTES)
-    if isinstance(sample_bytes, str):  # ochronnie; storage otwiera pliki binarnie
-        sample = sample_bytes
-    else:
-        # errors="ignore" tylko dla próbki: ucięty znak wielobajtowy na końcu nie jest błędem.
-        sample = sample_bytes.decode(CSV_ENCODING, errors="ignore")
-    # newline="" dzieli linie tak jak walidacja (tylko \n, \r\n i \r)
-    header_line = next(
-        (line for line in io.StringIO(sample, newline="") if line.strip()), None
-    )
+    # Czytamy całą pierwszą niepustą linię (bez limitu), tak jak walidacja. newline=""
+    # dzieli linie tak samo (tylko \n, \r\n i \r). errors="ignore": reszta pliku nie jest tu
+    # sprawdzana, błędy kodowania zgłosi dopiero pandas.
+    wrapper = io.TextIOWrapper(stream, encoding=CSV_ENCODING, errors="ignore", newline="")
+    try:
+        header_line = next((line for line in wrapper if line.strip()), None)
+    finally:
+        wrapper.detach()  # bez tego zamknięcie wrappera zamknęłoby też przekazany strumień
     if header_line is None:
         return DEFAULT_DELIMITER
     return detect_delimiter(header_line)

@@ -134,6 +134,18 @@ class DelimiterMatchesValidationTests(SimpleTestCase):
         "puste_linie_przed_naglowkiem": b"\n\r\nid;nazwa\r\n1;x\r\n",
     }
 
+    def test_header_longer_than_64_kib_uses_same_delimiter_as_validation(self) -> None:
+        content = b"x" * 70_000 + b";y\n1;2\n"
+
+        info = validate_dataset_csv(SimpleUploadedFile("dane.csv", content, content_type="text/csv"))
+        profile = profile_csv(io.BytesIO(content))
+
+        self.assertEqual(info.delimiter, ";")
+        self.assertEqual(profiling._detect_delimiter(io.BytesIO(content)), ";")
+        # nazwy w profilu są skracane do MAX_COLUMN_NAME_LENGTH, więc porównujemy liczbę kolumn
+        self.assertEqual(len(profile.columns), len(info.columns))
+        self.assertEqual(len(profile.columns), 2)
+
     def test_profile_reads_same_columns_as_validation(self) -> None:
         for label, content in self.FILES.items():
             with self.subTest(plik=label):

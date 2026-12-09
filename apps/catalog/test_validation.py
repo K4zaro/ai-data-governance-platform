@@ -119,7 +119,6 @@ class ValidateDatasetCsvTests(SimpleTestCase):
         self.assertIn("„nazwa”", error.message)
 
     def test_duplicate_differing_only_by_case_is_rejected(self) -> None:
-        # Do potwierdzenia z PO: porównanie bez rozróżniania wielkości liter.
         error = self.assertRejected(upload(b"id,Email,email\n1,a,b\n"), "duplicate_column")
         self.assertIn("„email”", error.message)
 
