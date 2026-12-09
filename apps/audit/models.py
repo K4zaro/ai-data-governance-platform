@@ -14,6 +14,7 @@ class AuditAction(models.TextChoices):
     DATASET_VERSION_CREATED = "DATASET_VERSION_CREATED", "Nowa wersja zbioru"
     ASSIGNMENT_CHANGED = "ASSIGNMENT_CHANGED", "Zmiana przypisania"
     DATASET_STATUS_CHANGED = "DATASET_STATUS_CHANGED", "Zmiana statusu zbioru"
+    CLASSIFICATION_CHANGED = "CLASSIFICATION_CHANGED", "Zmiana klasyfikacji kolumny"
     ROLE_CHANGED = "ROLE_CHANGED", "Zmiana roli"
     ACCESS_DENIED = "ACCESS_DENIED", "Odmowa dostępu (403)"
 

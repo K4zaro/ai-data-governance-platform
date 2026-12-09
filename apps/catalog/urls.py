@@ -15,6 +15,11 @@ urlpatterns = [
         views.assignment_remove,
         name="assignment_remove",
     ),
+    path(
+        "zbiory/<uuid:pk>/wersje/<int:version_no>/kolumny/<int:column_id>/klasyfikacja/",
+        views.column_classification,
+        name="column_classification",
+    ),
     path("zbiory/<uuid:pk>/aktywuj/", views.dataset_activate, name="dataset_activate"),
     path("zbiory/<uuid:pk>/wersje/", views.dataset_versions, name="dataset_versions"),
     path(
