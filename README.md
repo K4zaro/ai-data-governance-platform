@@ -32,10 +32,11 @@ Aplikacja oparta jest na Django i podzielona na sześć modułów:
 - `workflow` – wnioski i proces zatwierdzania
 - `audit` – rejestrowanie operacji
 
-Środowisko Docker Compose obejmuje cztery usługi:
+Środowisko Docker Compose obejmuje pięć usług:
 
 - `web` – aplikacja Django
 - `worker` – zadania asynchroniczne Celery
+- `migrate` – migracje i konfiguracja konta aplikacji w PostgreSQL
 - `postgres` – baza danych PostgreSQL
 - `redis` – broker wiadomości Celery
 
@@ -74,7 +75,7 @@ Dawne pliki `docs/spec.md`, `docs/plan.md`, `docs/tasks.md`, `docs/requirements/
 
 1. Sklonuj repozytorium.
 2. Skopiuj `.env.example` do `.env`.
-3. W pliku `.env` uzupełnij `POSTGRES_PASSWORD` oraz `DJANGO_SECRET_KEY` silnymi, losowo wygenerowanymi wartościami.
+3. W pliku `.env` uzupełnij `POSTGRES_PASSWORD`, `POSTGRES_APP_USER`, `POSTGRES_APP_PASSWORD` oraz `DJANGO_SECRET_KEY`. Oba hasła i klucz Django powinny być osobnymi, losowo wygenerowanymi wartościami. Przykładowa nazwa konta aplikacji: `app_runtime`.
 
 Przykładowe generowanie wartości w PowerShell:
 
@@ -87,7 +88,7 @@ $rng.Dispose()
 [BitConverter]::ToString($bytes).Replace("-", "")
 ```
 
-Uruchom polecenie dwukrotnie, aby wygenerować osobne wartości dla hasła PostgreSQL i klucza Django.
+Uruchom polecenie trzykrotnie, aby wygenerować osobne wartości dla obu haseł PostgreSQL i klucza Django.
 
 Plik `.env` jest wykluczony z repozytorium przez `.gitignore` i nie powinien być commitowany.
 
@@ -95,8 +96,9 @@ Plik `.env` jest wykluczony z repozytorium przez `.gitignore` i nie powinien by�
 
 ```bash
 docker compose up --build -d
-docker compose exec web python manage.py migrate
 ```
+
+Usługa `migrate` wykonuje migracje kontem właściciela, tworzy konto aplikacji i nadaje mu uprawnienia. `web` i `worker` startują po jej zakończeniu i używają tylko konta aplikacji. Konto aplikacji może odczytywać i dopisywać wpisy do `audit_log`, ale PostgreSQL odrzuca jego `UPDATE` i `DELETE`. Skrypt w `db/init/` tworzy konto przy pierwszym uruchomieniu PostgreSQL; usługa `migrate` konfiguruje je także na istniejącym wolumenie.
 
 Aplikacja dostępna jest pod adresem:
 

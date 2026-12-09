@@ -5,14 +5,16 @@ services:
     command: python manage.py runserver 0.0.0.0:8000
     environment:
       DATASET_STORAGE_ROOT: /var/lib/governance/datasets
+      POSTGRES_USER: ${POSTGRES_APP_USER:?POSTGRES_APP_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD is required}
     volumes:
       - .:/app
       - datasets_data:/var/lib/governance/datasets
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_started
     env_file:
@@ -23,14 +25,28 @@ services:
     command: celery -A config worker --loglevel=info
     environment:
       DATASET_STORAGE_ROOT: /var/lib/governance/datasets
+      POSTGRES_USER: ${POSTGRES_APP_USER:?POSTGRES_APP_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD is required}
     volumes:
       - .:/app
       - datasets_data:/var/lib/governance/datasets
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_started
+    env_file:
+      - .env
+
+  migrate:
+    image: governance-app:dev
+    build: .
+    command: sh -c "python manage.py migrate && python manage.py configure_db_roles"
+    volumes:
+      - .:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
     env_file:
       - .env
 
@@ -40,8 +56,11 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
       POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:?POSTGRES_APP_USER is required}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD is required}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
