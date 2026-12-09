@@ -81,16 +81,22 @@ def assign_user(dataset: Dataset, user, role: str, *, by, request=None) -> Datas
 def remove_assignment(assignment: DatasetAssignment, *, by, request=None) -> None:
     with transaction.atomic():
         # Blokada wiersza zbioru: dwa równoległe usunięcia nie mogą zostawić
-        # aktywnego zbioru bez Właściciela lub Stewarda.
+        # zbioru bez Właściciela (ani aktywnego zbioru bez Stewarda).
         dataset = Dataset.objects.select_for_update().get(pk=assignment.dataset_id)
-        if dataset.status == Dataset.Status.ACTIVE:
-            same_role = dataset.assignments.filter(role=assignment.role).count()
-            if same_role <= 1:
-                label = DatasetAssignment.Role(assignment.role).label
-                raise CatalogRuleError(
-                    f"Aktywny zbiór musi mieć co najmniej jedną osobę w roli {label}. "
-                    "Najpierw przypisz kogoś innego."
-                )
+        is_last = dataset.assignments.filter(role=assignment.role).count() <= 1
+        if is_last and assignment.role == DatasetAssignment.Role.OWNER:
+            # IAP-82: w każdym statusie, także dla Administratora i usuwania samego siebie.
+            # Bez Właściciela zbiorem mógłby zarządzać już tylko Administrator.
+            raise CatalogRuleError(
+                "Zbiór musi mieć co najmniej jednego Właściciela danych. "
+                "Najpierw przypisz nowego Właściciela, potem usuń obecnego."
+            )
+        if is_last and dataset.status == Dataset.Status.ACTIVE:
+            label = DatasetAssignment.Role(assignment.role).label
+            raise CatalogRuleError(
+                f"Aktywny zbiór musi mieć co najmniej jedną osobę w roli {label}. "
+                "Najpierw przypisz kogoś innego."
+            )
         before = _audit_payload(assignment, "removed")
         assignment.delete()
         log_audit_event(
