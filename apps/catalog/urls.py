@@ -8,6 +8,7 @@ urlpatterns = [
     path("zbiory/", views.dataset_list, name="dataset_list"),
     path("zbiory/dodaj/", views.dataset_upload, name="dataset_upload"),
     path("zbiory/<uuid:pk>/", views.dataset_detail, name="dataset_detail"),
+    path("zbiory/<uuid:pk>/przetwarzanie/", views.dataset_processing, name="dataset_processing"),
     path("zbiory/<uuid:pk>/przypisania/", views.dataset_assignments, name="dataset_assignments"),
     path("zbiory/<uuid:pk>/przypisania/dodaj/", views.assignment_add, name="assignment_add"),
     path(
