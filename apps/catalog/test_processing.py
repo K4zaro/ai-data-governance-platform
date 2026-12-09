@@ -163,6 +163,25 @@ class ProcessingStatusTests(TestCase):
 
         self.assertRedirects(response, f"{reverse('login')}?next={self.panel_url}", fetch_redirect_response=False)
 
+    def test_expired_session_sends_htmx_redirect_to_login(self) -> None:
+        self.client.logout()
+
+        response = self.panel(stan="1:PENDING", wersja=1)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["HX-Redirect"], f"{reverse('login')}?next={self.card_url}")
+        self.assertEqual(response.content, b"")
+        self.assertNotIn("Location", response)
+
+    def test_expired_session_does_not_reveal_whether_dataset_exists(self) -> None:
+        self.client.logout()
+        unknown = reverse("catalog:dataset_processing", args=["3f1c2f0e-6c9a-4a49-9d3e-1b2f4c5d6e7f"])
+
+        response = self.client.get(unknown, headers={"HX-Request": "true"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("HX-Redirect", response)
+
     def test_panel_returns_404_for_unknown_dataset_or_version(self) -> None:
         unknown = reverse("catalog:dataset_processing", args=["3f1c2f0e-6c9a-4a49-9d3e-1b2f4c5d6e7f"])
         self.assertEqual(self.client.get(unknown, headers={"HX-Request": "true"}).status_code, 404)

@@ -3,6 +3,7 @@ from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import Q
@@ -119,7 +120,6 @@ def dataset_detail(request, pk):
     return render(request, "catalog/dataset_detail.html", context)
 
 
-@login_required
 @require_GET
 @vary_on_headers("HX-Request")
 def dataset_processing(request, pk):
@@ -127,9 +127,19 @@ def dataset_processing(request, pk):
 
     Bez zmiany stanu odpowiada 204 (HTMX nic nie podmienia, fokus i zaznaczenie zostają).
     Zwykłe wejście na adres, bez HTMX, przekierowuje na kartę zbioru.
+    Po wygaśnięciu sesji odpytanie HTMX dostaje HX-Redirect na logowanie (z powrotem na kartę),
+    żeby HTMX nie wstawił strony logowania w sekcję wersji.
     """
+    is_htmx = request.headers.get("HX-Request") == "true"
+    if not request.user.is_authenticated:
+        if not is_htmx:
+            return redirect_to_login(request.get_full_path())
+        card_url = reverse("catalog:dataset_detail", args=[pk])
+        response = HttpResponse(status=200)
+        response["HX-Redirect"] = redirect_to_login(card_url).url
+        return response
     dataset = get_object_or_404(Dataset, pk=pk)
-    if request.headers.get("HX-Request") != "true":
+    if not is_htmx:
         url = reverse("catalog:dataset_detail", args=[dataset.pk])
         version_no = request.GET.get("wersja")
         return redirect(f"{url}?{urlencode({'wersja': version_no})}" if version_no else url)
