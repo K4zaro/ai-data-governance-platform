@@ -12,6 +12,7 @@ htmlcov/
 *.log
 staticfiles/
 media/
+var/
 db.sqlite3
 
 # Środowisko i sekrety

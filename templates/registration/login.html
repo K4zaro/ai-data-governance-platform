@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{% trans "Logowanie" %} | Data Governance{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-12 col-md-8 col-lg-5">
+        <h1 class="h3 mb-4">{% trans "Zaloguj się" %}</h1>
+        {% if form.errors %}
+            <div class="alert alert-danger" role="alert">{% trans "Nieprawidłowy login lub hasło." %}</div>
+        {% endif %}
+        <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ next }}">
+            <div class="mb-3">
+                <label class="form-label" for="{{ form.username.id_for_label }}">{% trans "Login" %}</label>
+                {{ form.username }}
+            </div>
+            <div class="mb-3">
+                <label class="form-label" for="{{ form.password.id_for_label }}">{% trans "Hasło" %}</label>
+                {{ form.password }}
+            </div>
+            <button class="btn btn-primary" type="submit">{% trans "Zaloguj się" %}</button>
+        </form>
+    </div>
+</div>
+{% endblock %}

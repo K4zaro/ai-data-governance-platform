@@ -13,6 +13,8 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 import os
 from pathlib import Path
 
+from django.contrib import messages
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -46,6 +48,8 @@ INSTALLED_APPS = [
     "apps.audit",
 ]
 
+MESSAGE_TAGS = {messages.ERROR: "danger"}
+
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -61,13 +65,14 @@ ROOT_URLCONF = 'config.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [],
+        'DIRS': [BASE_DIR / 'templates'],
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'apps.accounts.context_processors.navigation',
             ],
         },
     },
@@ -112,9 +117,9 @@ AUTH_PASSWORD_VALIDATORS = [
 # Internationalization
 # https://docs.djangoproject.com/en/5.2/topics/i18n/
 
-LANGUAGE_CODE = 'en-us'
+LANGUAGE_CODE = 'pl'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = 'Europe/Warsaw'
 
 USE_I18N = True
 
@@ -125,14 +130,60 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = 'static/'
+STATICFILES_DIRS = [BASE_DIR / 'static']
+STATIC_ROOT = BASE_DIR / "staticfiles"
+
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"
+
+# Raw dataset files storage (IAP-63, ADR-0007, NFR-1)
+# Stored outside public directories (MEDIA_ROOT / STATIC_ROOT); mounted via Docker volume in web & worker.
+DATASET_STORAGE_ROOT = Path(
+    os.environ.get("DATASET_STORAGE_ROOT", "").strip()
+    or str(BASE_DIR / "var" / "datasets")
+).resolve()
+
+DATASET_MAX_UPLOAD_BYTES = int(os.environ.get("DATASET_MAX_UPLOAD_MB", "50")) * 1024 * 1024
+
+# After how many minutes a version in PENDING/RUNNING is treated as stuck and re-queued (IAP-79).
+DATASET_PROFILING_STUCK_MINUTES = int(os.environ.get("DATASET_PROFILING_STUCK_MINUTES", "15"))
+
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+    },
+    "datasets": {
+        "BACKEND": "apps.catalog.storage.DatasetFileSystemStorage",
+    },
+}
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
+LOGIN_URL = 'login'
+LOGIN_REDIRECT_URL = 'home'
+LOGOUT_REDIRECT_URL = 'login'
+SESSION_COOKIE_AGE = 60 * 60
+DEMO_MODE = os.environ.get("DEMO_MODE", "false").lower() == "true"
+
 CELERY_BROKER_URL = os.environ["CELERY_BROKER_URL"]
 
 CELERY_TASK_SERIALIZER = "json"
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_RESULT_SERIALIZER = "json"
+
+# Audit log settings (IAP-64)
+# X-Forwarded-For is never trusted unless explicitly enabled behind a trusted proxy.
+AUDIT_TRUST_X_FORWARDED_FOR = (
+    os.environ.get("AUDIT_TRUST_X_FORWARDED_FOR", "false").lower() == "true"
+)
+AUDIT_TRUSTED_PROXIES = [
+    proxy.strip()
+    for proxy in os.environ.get("AUDIT_TRUSTED_PROXIES", "").split(",")
+    if proxy.strip()
+]

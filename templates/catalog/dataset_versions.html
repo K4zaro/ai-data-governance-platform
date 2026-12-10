@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{% trans "Historia wersji" %} – {{ dataset.name }} | Data Governance{% endblock %}
+
+{% block content %}
+<h1 class="h3 mb-1">{% trans "Historia wersji" %}</h1>
+<p class="text-body-secondary mb-3">{{ dataset.name }}</p>
+
+<p>
+    {% if can_upload_version %}
+        {% if accepts_new_versions %}
+            <a class="btn btn-outline-primary" href="{% url 'catalog:dataset_new_version' dataset.pk %}">{% trans "Wgraj nową wersję" %}</a>
+        {% else %}
+            <span class="text-body-secondary small">{% trans "Zbiór jest zarchiwizowany – nowe wersje nie są przyjmowane." %}</span>
+        {% endif %}
+    {% endif %}
+    <a class="btn btn-link" href="{% url 'catalog:dataset_detail' dataset.pk %}">{% trans "Wróć do zbioru" %}</a>
+</p>
+
+<div class="table-responsive">
+    <table class="table table-sm align-middle">
+        <caption class="visually-hidden">{% trans "Wersje zbioru od najnowszej" %}</caption>
+        <thead>
+            <tr>
+                <th scope="col">{% trans "Wersja" %}</th>
+                <th scope="col">{% trans "Autor" %}</th>
+                <th scope="col">{% trans "Data wgrania" %}</th>
+                <th scope="col">{% trans "Profilowanie" %}</th>
+                <th scope="col">{% trans "Stan" %}</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for version in versions %}
+                <tr>
+                    <th scope="row">{{ version.version_no }}</th>
+                    <td>{{ version.uploaded_by.username }}</td>
+                    <td>{{ version.uploaded_at|date:"d.m.Y H:i" }}</td>
+                    <td>{{ version.get_processing_status_display }}</td>
+                    <td>
+                        {% if version.version_no == latest_version_no %}
+                            <span class="badge text-bg-success">{% trans "aktualna" %}</span>
+                        {% else %}
+                            <span class="badge text-bg-secondary">{% trans "tylko do odczytu" %}</span>
+                        {% endif %}
+                    </td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

@@ -1,0 +1,61 @@
+{% load static i18n %}
+<!doctype html>
+<html lang="pl">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}{% trans "Data Governance" %}{% endblock %}</title>
+    <link rel="stylesheet" href="{% static 'vendor/bootstrap/css/bootstrap.min.css' %}">
+    <script defer src="{% static 'vendor/bootstrap/js/bootstrap.bundle.min.js' %}"></script>
+    <script defer src="{% static 'vendor/htmx/htmx.min.js' %}"></script>
+</head>
+<body>
+    <a class="visually-hidden-focusable position-absolute top-0 start-0 bg-white p-2" href="#main-content">{% trans "Przejdź do treści" %}</a>
+    <header>
+        {% if user.is_authenticated %}
+            <nav class="navbar navbar-expand-lg bg-body-tertiary border-bottom" aria-label="{% trans 'Nawigacja główna' %}">
+                <div class="container">
+                    <a class="navbar-brand" href="{% url 'home' %}">Data Governance</a>
+                    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#main-navigation" aria-controls="main-navigation" aria-expanded="false" aria-label="{% trans 'Pokaż nawigację' %}">
+                        <span class="navbar-toggler-icon"></span>
+                    </button>
+                    <div class="collapse navbar-collapse" id="main-navigation">
+                        <ul class="navbar-nav me-auto mb-2 mb-lg-0">
+                            <li class="nav-item"><a class="nav-link{% if request.resolver_match.url_name == 'home' %} active{% endif %}" href="{% url 'home' %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}>{% trans "Strona główna" %}</a></li>
+                            {% url 'catalog:dataset_list' as catalog_url %}
+                            {% if catalog_url %}<li class="nav-item"><a class="nav-link{% if request.resolver_match.view_name == 'catalog:dataset_list' %} active{% endif %}" href="{{ catalog_url }}"{% if request.resolver_match.view_name == 'catalog:dataset_list' %} aria-current="page"{% endif %}>{% trans "Katalog" %}</a></li>{% endif %}
+                            {% if show_dataset_upload_link %}
+                                {% url 'catalog:dataset_upload' as dataset_upload_url %}
+                                {% if dataset_upload_url %}<li class="nav-item"><a class="nav-link{% if request.resolver_match.url_name == 'dataset_upload' %} active{% endif %}" href="{{ dataset_upload_url }}"{% if request.resolver_match.url_name == 'dataset_upload' %} aria-current="page"{% endif %}>{% trans "Dodaj zbiór" %}</a></li>{% endif %}
+                            {% endif %}
+                            {% if show_user_admin_link %}
+                                {% url 'admin:auth_user_changelist' as user_admin_url %}
+                                {% if user_admin_url %}<li class="nav-item"><a class="nav-link" href="{{ user_admin_url }}">{% trans "Użytkownicy i role" %}</a></li>{% endif %}
+                            {% endif %}
+                        </ul>
+                        <span class="navbar-text me-lg-3">{{ user.username }}</span>
+                        <form method="post" action="{% url 'logout' %}">
+                            {% csrf_token %}
+                            <button class="btn btn-outline-secondary" type="submit">{% trans "Wyloguj" %}</button>
+                        </form>
+                    </div>
+                </div>
+            </nav>
+        {% else %}
+            <div class="border-bottom bg-body-tertiary py-3">
+                <div class="container fw-semibold">Data Governance</div>
+            </div>
+        {% endif %}
+    </header>
+    <main id="main-content" class="container py-4">
+        {% if messages %}
+            <div aria-live="polite">
+                {% for message in messages %}
+                    <div class="alert alert-{{ message.tags|default:'info' }}" role="{% if message.level == DEFAULT_MESSAGE_LEVELS.ERROR %}alert{% else %}status{% endif %}">{{ message }}</div>
+                {% endfor %}
+            </div>
+        {% endif %}
+        {% block content %}{% endblock %}
+    </main>
+</body>
+</html>

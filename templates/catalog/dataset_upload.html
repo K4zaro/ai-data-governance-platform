@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{% trans "Rejestracja zbioru" %} | Data Governance{% endblock %}
+
+{% block content %}
+<h1 class="h3 mb-3">{% trans "Rejestracja zbioru danych" %}</h1>
+
+<form method="post" enctype="multipart/form-data" class="col-lg-8" novalidate>
+    {% csrf_token %}
+
+    {% include 'catalog/_form_fields.html' %}
+
+    <button class="btn btn-primary" type="submit">{% trans "Zarejestruj zbiór" %}</button>
+    <a class="btn btn-link" href="{% url 'home' %}">{% trans "Anuluj" %}</a>
+</form>
+{% endblock %}

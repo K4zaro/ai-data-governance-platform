@@ -1,0 +1,36 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{{ dataset.name }} | Data Governance{% endblock %}
+
+{% block content %}
+<nav aria-label="{% trans 'Ścieżka' %}">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item"><a href="{% url 'catalog:dataset_list' %}">{% trans "Katalog" %}</a></li>
+        <li class="breadcrumb-item active" aria-current="page">{{ dataset.name }}</li>
+    </ol>
+</nav>
+
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+    <h1 class="h3 mb-0">{{ dataset.name }}</h1>
+    <span class="badge text-bg-{% if dataset.status == 'ACTIVE' %}success{% else %}secondary{% endif %}">{{ dataset.get_status_display }}</span>
+</div>
+{% if dataset.description %}<p class="mb-2">{{ dataset.description }}</p>{% endif %}
+{% if dataset.tags %}
+    <p class="mb-3">{% for tag in dataset.tags %}<span class="badge text-bg-light border me-1">{{ tag }}</span>{% endfor %}</p>
+{% endif %}
+
+<p>
+    <a class="btn btn-outline-secondary" href="{% url 'catalog:dataset_assignments' dataset.pk %}">{% trans "Właściciele i Stewardzi" %}</a>
+    <a class="btn btn-outline-secondary" href="{% url 'catalog:dataset_versions' dataset.pk %}">{% trans "Historia wersji" %}</a>
+    {% if can_upload_version %}
+        {% if accepts_new_versions %}
+            <a class="btn btn-outline-primary" href="{% url 'catalog:dataset_new_version' dataset.pk %}">{% trans "Wgraj nową wersję" %}</a>
+        {% else %}
+            <span class="text-body-secondary small">{% trans "Zbiór jest zarchiwizowany – nowe wersje nie są przyjmowane." %}</span>
+        {% endif %}
+    {% endif %}
+</p>
+
+{% include 'catalog/_versions_panel.html' %}
+{% endblock %}
