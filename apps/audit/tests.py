@@ -1,9 +1,11 @@
 from datetime import datetime, timedelta, timezone as dt_timezone
+import os
 from uuid import uuid4
 
 from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
+from django.db import DatabaseError, connection, transaction
 from django.db.models import ProtectedError
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
@@ -14,6 +16,35 @@ from apps.audit.models import AuditAction, AuditLog, AuditLogImmutabilityError
 from apps.audit.services import AuditLogPIIError, get_client_ip, log_audit_event
 
 User = get_user_model()
+
+
+class AuditLogDatabasePrivilegesTests(TestCase):
+    def test_application_role_can_append_but_cannot_modify_or_truncate(self):
+        if os.environ.get("TEST_DATABASE_AS_APP") != "1":
+            self.skipTest("Test uprawnień jest uruchamiany kontem aplikacji w CI")
+
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT current_user")
+            self.assertEqual(cursor.fetchone()[0], os.environ["POSTGRES_APP_USER"])
+
+        entry = AuditLog.objects.create(
+            action=AuditAction.ACCESS_DENIED,
+            object_type="DatabasePrivilegeTest",
+        )
+        self.assertTrue(AuditLog.objects.filter(pk=entry.pk).exists())
+
+        for statement, params in (
+            ("UPDATE audit_log SET object_type = 'changed' WHERE id = %s", [entry.pk]),
+            ("DELETE FROM audit_log WHERE id = %s", [entry.pk]),
+            ("TRUNCATE TABLE audit_log", None),
+        ):
+            with self.subTest(statement=statement):
+                with self.assertRaises(DatabaseError), transaction.atomic():
+                    with connection.cursor() as cursor:
+                        cursor.execute(statement, params)
+
+        entry.refresh_from_db()
+        self.assertEqual(entry.object_type, "DatabasePrivilegeTest")
 
 
 class AuditLogModelTests(TestCase):

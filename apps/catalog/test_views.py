@@ -133,8 +133,8 @@ class DatasetUploadViewTests(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             response = self._post()
 
-        self.assertRedirects(response, reverse("home"))
         dataset = Dataset.objects.get()
+        self.assertRedirects(response, reverse("catalog:dataset_detail", args=[dataset.pk]))
         self.assertEqual(dataset.name, "Wnioski kredytowe")
         self.assertEqual(dataset.description, "Opis zbioru")
         self.assertEqual(dataset.tags, ["kredyty", "2026"])
@@ -205,8 +205,7 @@ class DatasetUploadViewTests(TestCase):
 
         response = self._post(content=content)
 
-        self.assertRedirects(response, reverse("home"))
-        self.assertEqual(Dataset.objects.count(), 1)
+        self.assertRedirects(response, reverse("catalog:dataset_detail", args=[Dataset.objects.get().pk]))
 
     def test_tags_are_trimmed_and_deduplicated(self) -> None:
         self.client.force_login(self.owner)
@@ -227,8 +226,8 @@ class DatasetUploadViewTests(TestCase):
 
         response = self._post(description="", tags="")
 
-        self.assertRedirects(response, reverse("home"))
         dataset = Dataset.objects.get()
+        self.assertRedirects(response, reverse("catalog:dataset_detail", args=[dataset.pk]))
         self.assertEqual(dataset.description, "")
         self.assertEqual(dataset.tags, [])
 
@@ -270,7 +269,8 @@ class DatasetUploadViewTests(TestCase):
         content = b"a,b\n" + b"1,2\n" * 1000
 
         with override_settings(DATASET_MAX_UPLOAD_BYTES=2 * ONE_MB):
-            self.assertRedirects(self._post(content=content), reverse("home"))
+            response = self._post(content=content)
+            self.assertRedirects(response, reverse("catalog:dataset_detail", args=[Dataset.objects.get().pk]))
         with override_settings(DATASET_MAX_UPLOAD_BYTES=1000):
             response = self._post(content=content)
 

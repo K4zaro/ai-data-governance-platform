@@ -1,11 +1,13 @@
 import logging
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import Q
-from django.http import Http404
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
@@ -79,14 +81,14 @@ def _selected_version(versions, requested):
     raise Http404("Nie ma takiej wersji zbioru.")
 
 
-@login_required
-@require_GET
-def dataset_detail(request, pk):
-    """Karta zbioru (IAP-75): metadane, wersje i kolumny wybranej wersji.
+IN_PROGRESS_STATUSES = (
+    DatasetVersion.ProcessingStatus.PENDING,
+    DatasetVersion.ProcessingStatus.RUNNING,
+)
 
-    Karta pokazuje tylko metadane i profil kolumn (nazwa, typ), nigdy wartości z pliku.
-    """
-    dataset = get_object_or_404(Dataset, pk=pk)
+
+def _versions_panel_context(request, dataset):
+    """Wersje, wybrana wersja i jej kolumny; ``processing`` mówi, czy odpytywać dalej."""
     versions = list(dataset.versions.select_related("uploaded_by").order_by("-version_no"))
     selected = _selected_version(versions, request.GET.get("wersja"))
     columns = []
@@ -98,17 +100,60 @@ def dataset_detail(request, pk):
         )
         for column in columns:
             column.dtype_label = DTYPE_LABELS.get(column.dtype, column.dtype)
-    context = {
+    return {
         "dataset": dataset,
         "versions": versions,
         "selected": selected,
         "columns": columns,
-        "can_upload_version": can_upload_version(request.user, dataset),
-        "accepts_new_versions": accepts_new_versions(dataset),
         "can_classify": can_classify(request.user, dataset),
         "classification_choices": DatasetColumn.Classification.choices,
+        "processing": any(v.processing_status in IN_PROGRESS_STATUSES for v in versions),
+        # Odcisk stanu wersji: odpytanie z tym samym odciskiem dostaje 204 i HTMX nie podmienia sekcji.
+        "state": ",".join(f"{v.version_no}:{v.processing_status}" for v in versions),
     }
+
+
+@login_required
+@require_GET
+def dataset_detail(request, pk):
+    """Karta zbioru (IAP-75): metadane, wersje i kolumny wybranej wersji.
+
+    Karta pokazuje tylko metadane i profil kolumn (nazwa, typ), nigdy wartości z pliku.
+    """
+    dataset = get_object_or_404(Dataset, pk=pk)
+    context = _versions_panel_context(request, dataset)
+    context["can_upload_version"] = can_upload_version(request.user, dataset)
+    context["accepts_new_versions"] = accepts_new_versions(dataset)
     return render(request, "catalog/dataset_detail.html", context)
+
+
+@require_GET
+@vary_on_headers("HX-Request")
+def dataset_processing(request, pk):
+    """Fragment HTMX z wersjami i kolumnami, odpytywany w trakcie przetwarzania (IAP-76).
+
+    Bez zmiany stanu odpowiada 204 (HTMX nic nie podmienia, fokus i zaznaczenie zostają).
+    Zwykłe wejście na adres, bez HTMX, przekierowuje na kartę zbioru.
+    Po wygaśnięciu sesji odpytanie HTMX dostaje HX-Redirect na logowanie (z powrotem na kartę),
+    żeby HTMX nie wstawił strony logowania w sekcję wersji.
+    """
+    is_htmx = request.headers.get("HX-Request") == "true"
+    if not request.user.is_authenticated:
+        if not is_htmx:
+            return redirect_to_login(request.get_full_path())
+        card_url = reverse("catalog:dataset_detail", args=[pk])
+        response = HttpResponse(status=200)
+        response["HX-Redirect"] = redirect_to_login(card_url).url
+        return response
+    dataset = get_object_or_404(Dataset, pk=pk)
+    if not is_htmx:
+        url = reverse("catalog:dataset_detail", args=[dataset.pk])
+        version_no = request.GET.get("wersja")
+        return redirect(f"{url}?{urlencode({'wersja': version_no})}" if version_no else url)
+    context = _versions_panel_context(request, dataset)
+    if request.GET.get("stan") == context["state"]:
+        return HttpResponse(status=204)
+    return render(request, "catalog/_versions_panel.html", context)
 
 
 @login_required
@@ -256,7 +301,7 @@ def dataset_upload(request):
                     f"Zbiór „{version.dataset.name}” został zarejestrowany (wersja 1). "
                     "Profilowanie kolumn zostało zlecone.",
                 )
-                return redirect("home")
+                return redirect("catalog:dataset_detail", pk=version.dataset.pk)
     else:
         form = DatasetUploadForm()
     return render(request, "catalog/dataset_upload.html", {"form": form})

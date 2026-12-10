@@ -70,6 +70,10 @@ class AssignmentServiceTests(TestCase):
             assign_user(self.dataset, self.owner, OWNER, by=self.admin)
 
     def test_assignment_change_is_audited_without_pii(self):
+        # Drugi Właściciel, żeby usunięcie nie trafiło w blokadę ostatniego Właściciela (IAP-82).
+        DatasetAssignment.objects.create(
+            dataset=self.dataset, user=self.owner2, role=OWNER, assigned_by=self.admin
+        )
         a = assign_user(self.dataset, self.owner, OWNER, by=self.admin)
         remove_assignment(a, by=self.admin)
         logs = AuditLog.objects.filter(
@@ -116,9 +120,17 @@ class AssignmentServiceTests(TestCase):
         a = assign_user(self.dataset, self.owner, OWNER, by=self.admin)
         assign_user(self.dataset, self.steward, STEWARD, by=self.admin)
         activate_dataset(self.dataset, by=self.admin)
-        with self.assertRaisesMessage(CatalogRuleError, "co najmniej jedną osobę"):
+        with self.assertRaisesMessage(CatalogRuleError, "co najmniej jednego Właściciela"):
             remove_assignment(a, by=self.admin)
         self.assertTrue(DatasetAssignment.objects.filter(pk=a.pk).exists())
+
+    def test_active_dataset_keeps_last_steward(self):
+        assign_user(self.dataset, self.owner, OWNER, by=self.admin)
+        s = assign_user(self.dataset, self.steward, STEWARD, by=self.admin)
+        activate_dataset(self.dataset, by=self.admin)
+        with self.assertRaisesMessage(CatalogRuleError, "co najmniej jedną osobę"):
+            remove_assignment(s, by=self.admin)
+        self.assertTrue(DatasetAssignment.objects.filter(pk=s.pk).exists())
 
     def test_active_dataset_can_drop_owner_when_another_remains(self):
         a = assign_user(self.dataset, self.owner, OWNER, by=self.admin)
@@ -128,10 +140,46 @@ class AssignmentServiceTests(TestCase):
         remove_assignment(a, by=self.admin)
         self.assertEqual(self.dataset.assignments.filter(role=OWNER).count(), 1)
 
-    def test_draft_dataset_can_drop_last_owner(self):
+    def test_draft_dataset_keeps_last_owner(self):
+        # IAP-82: dawniej test_draft_dataset_can_drop_last_owner, wynik odwrócony.
         a = assign_user(self.dataset, self.owner, OWNER, by=self.admin)
-        remove_assignment(a, by=self.admin)
-        self.assertFalse(self.dataset.assignments.exists())
+        with self.assertRaisesMessage(CatalogRuleError, "co najmniej jednego Właściciela"):
+            remove_assignment(a, by=self.admin)
+        self.assertTrue(DatasetAssignment.objects.filter(pk=a.pk).exists())
+        self.assertFalse(
+            AuditLog.objects.filter(
+                action=AuditAction.ASSIGNMENT_CHANGED, before__change="removed"
+            ).exists()
+        )
+
+    def test_owner_cannot_remove_himself_when_last(self):
+        a = assign_user(self.dataset, self.owner, OWNER, by=self.admin)
+        with self.assertRaises(CatalogRuleError):
+            remove_assignment(a, by=self.owner)
+        self.assertTrue(DatasetAssignment.objects.filter(pk=a.pk).exists())
+
+    def test_archived_dataset_keeps_last_owner(self):
+        a = assign_user(self.dataset, self.owner, OWNER, by=self.admin)
+        Dataset.objects.filter(pk=self.dataset.pk).update(status=Dataset.Status.ARCHIVED)
+        with self.assertRaises(CatalogRuleError):
+            remove_assignment(a, by=self.admin)
+        self.assertTrue(DatasetAssignment.objects.filter(pk=a.pk).exists())
+
+    def test_draft_dataset_can_drop_owner_when_another_remains(self):
+        a = assign_user(self.dataset, self.owner, OWNER, by=self.admin)
+        assign_user(self.dataset, self.owner2, OWNER, by=self.admin)
+        remove_assignment(a, by=self.owner)
+        self.assertEqual(
+            list(self.dataset.assignments.filter(role=OWNER).values_list("user", flat=True)),
+            [self.owner2.pk],
+        )
+
+    def test_draft_dataset_can_drop_last_steward(self):
+        # Ostatni Steward w Szkicu: bez zmian (Steward nie zarządza przypisaniami).
+        assign_user(self.dataset, self.owner, OWNER, by=self.admin)
+        s = assign_user(self.dataset, self.steward, STEWARD, by=self.admin)
+        remove_assignment(s, by=self.admin)
+        self.assertFalse(self.dataset.assignments.filter(role=STEWARD).exists())
 
 
 class AssignmentViewTests(TestCase):
@@ -208,6 +256,33 @@ class AssignmentViewTests(TestCase):
         self.assertContains(response, "Zbiór jest aktywny.")
         self.dataset.refresh_from_db()
         self.assertEqual(self.dataset.status, Dataset.Status.ACTIVE)
+
+    def test_last_owner_removing_himself_sees_message(self):
+        a = DatasetAssignment.objects.create(
+            dataset=self.dataset, user=self.owner, role=OWNER, assigned_by=self.admin
+        )
+        self.client.force_login(self.owner)
+        url = reverse("catalog:assignment_remove", args=[self.dataset.pk, a.pk])
+        response = self.client.post(url, follow=True)
+        self.assertContains(response, "co najmniej jednego Właściciela")
+        self.assertNotContains(response, "Usunięto przypisanie.")
+        self.assertTrue(DatasetAssignment.objects.filter(pk=a.pk).exists())
+
+    def test_admin_replaces_owner_add_then_remove(self):
+        old = DatasetAssignment.objects.create(
+            dataset=self.dataset, user=self.owner, role=OWNER, assigned_by=self.admin
+        )
+        self.client.force_login(self.admin)
+        url = reverse("catalog:assignment_remove", args=[self.dataset.pk, old.pk])
+        response = self.client.post(url, follow=True)
+        self.assertContains(response, "co najmniej jednego Właściciela")
+        self.client.post(self.add, {"user": self.other_owner.pk, "role": OWNER})
+        response = self.client.post(url, follow=True)
+        self.assertContains(response, "Usunięto przypisanie.")
+        self.assertEqual(
+            list(self.dataset.assignments.filter(role=OWNER).values_list("user", flat=True)),
+            [self.other_owner.pk],
+        )
 
     def test_remove_from_other_dataset_returns_404(self):
         other = Dataset.objects.create(name="Inny zbiór")

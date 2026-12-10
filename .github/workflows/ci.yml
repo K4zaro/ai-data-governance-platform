@@ -8,7 +8,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
-    # Poniższe hasło i klucz są jawnymi wartościami testowymi dla jednorazowego środowiska CI.
+    # Poniższe hasła i klucz są jawnymi wartościami testowymi dla jednorazowego środowiska CI.
     # Nie używać ich lokalnie ani w środowisku produkcyjnym.
     services:
       postgres:
@@ -31,6 +31,8 @@ jobs:
       POSTGRES_USER: app_owner
 
       POSTGRES_PASSWORD: "ci-only-${{ github.run_id }}-${{ github.run_attempt }}"
+      POSTGRES_APP_USER: app_runtime
+      POSTGRES_APP_PASSWORD: "ci-only-app-${{ github.run_id }}-${{ github.run_attempt }}"
       DJANGO_SECRET_KEY: "ci-only-django-test-key-for-this-disposable-run-${{ github.run_id }}-${{ github.run_attempt }}"
 
       CELERY_BROKER_URL: memory://
@@ -44,5 +46,15 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Tests
+      - name: Migrate and configure database roles
+        run: |
+          python manage.py migrate
+          python manage.py configure_db_roles
+
+      - name: Tests as schema owner
+        run: python manage.py test
+
+      - name: Tests as application role
+        env:
+          TEST_DATABASE_AS_APP: "1"
         run: python manage.py test

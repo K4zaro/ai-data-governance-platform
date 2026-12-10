@@ -326,3 +326,66 @@ class ManualClassificationSurvivesProfilingTests(TestCase):
             self.version.columns.get(name="kraj").classification, Classification.SENSITIVE
         )
         self.assertTrue(self.version.contains_pii)
+
+
+class ClassificationFormInHtmxFragmentTests(TestCase):
+    """Fragment HTMX ``dataset_processing`` też pokazuje formularz klasyfikacji (IAP-83)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = make_user("admin_htmx83", Role.ADMIN)
+        cls.steward = make_user("steward_htmx83", Role.DATA_STEWARD)
+        cls.other_steward = make_user("steward2_htmx83", Role.DATA_STEWARD)
+        cls.owner = make_user("owner_htmx83", Role.DATA_OWNER)
+        cls.dataset = Dataset.objects.create(name="Wnioski kredytowe")
+        DatasetAssignment.objects.create(
+            dataset=cls.dataset,
+            user=cls.steward,
+            role=DatasetAssignment.Role.STEWARD,
+            assigned_by=cls.admin,
+        )
+        cls.version = DatasetVersion.objects.create(
+            dataset=cls.dataset,
+            version_no=1,
+            file_path="v1.csv",
+            uploaded_by=cls.owner,
+            processing_status=Status.DONE,
+        )
+        cls.column = DatasetColumn.objects.create(
+            version=cls.version,
+            name="kraj",
+            dtype="string",
+            classification=Classification.PUBLIC,
+            classified_by=ClassifiedBy.AUTO,
+        )
+        # Druga wersja w trakcie przetwarzania: odcisk stanu różni się od przesłanego w "stan".
+        DatasetVersion.objects.create(
+            dataset=cls.dataset, version_no=2, file_path="v2.csv", uploaded_by=cls.owner
+        )
+        cls.panel_url = reverse("catalog:dataset_processing", args=[cls.dataset.pk])
+        cls.form_url = reverse(
+            "catalog:column_classification", args=[cls.dataset.pk, 1, cls.column.pk]
+        )
+
+    def panel(self, user):
+        self.client.force_login(user)
+        return self.client.get(
+            self.panel_url, {"stan": "stary-odcisk", "wersja": 1}, headers={"HX-Request": "true"}
+        )
+
+    def test_fragment_shows_form_to_assigned_steward_and_admin(self):
+        for user in (self.steward, self.admin):
+            with self.subTest(user=user.username):
+                response = self.panel(user)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, self.form_url)
+
+    def test_fragment_hides_form_from_other_roles(self):
+        for user in (self.owner, self.other_steward):
+            with self.subTest(user=user.username):
+                response = self.panel(user)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertNotContains(response, self.form_url)
+                self.assertContains(response, "Publiczne")
