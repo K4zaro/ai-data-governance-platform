@@ -18,9 +18,10 @@ from apps.accounts.roles import Role
 from apps.audit.models import AuditAction
 from apps.audit.services import log_audit_event
 
-from .forms import AssignmentForm, DatasetUploadForm, NewVersionForm
+from .classification_review import can_classify, change_column_classification
+from .forms import AssignmentForm, ColumnClassificationForm, DatasetUploadForm, NewVersionForm
 from .profiling import DTYPE_LABELS
-from .models import Dataset, DatasetAssignment, DatasetVersion
+from .models import Dataset, DatasetAssignment, DatasetColumn, DatasetVersion
 from .services import (
     ARCHIVED_MESSAGE,
     accepts_new_versions,
@@ -92,7 +93,11 @@ def _versions_panel_context(request, dataset):
     selected = _selected_version(versions, request.GET.get("wersja"))
     columns = []
     if selected is not None and selected.processing_status == DatasetVersion.ProcessingStatus.DONE:
-        columns = list(selected.columns.order_by("pk").only("name", "dtype"))
+        columns = list(
+            selected.columns.order_by("pk").only(
+                "name", "dtype", "classification", "classified_by"
+            )
+        )
         for column in columns:
             column.dtype_label = DTYPE_LABELS.get(column.dtype, column.dtype)
     return {
@@ -100,6 +105,8 @@ def _versions_panel_context(request, dataset):
         "versions": versions,
         "selected": selected,
         "columns": columns,
+        "can_classify": can_classify(request.user, dataset),
+        "classification_choices": DatasetColumn.Classification.choices,
         "processing": any(v.processing_status in IN_PROGRESS_STATUSES for v in versions),
         # Odcisk stanu wersji: odpytanie z tym samym odciskiem dostaje 204 i HTMX nie podmienia sekcji.
         "state": ",".join(f"{v.version_no}:{v.processing_status}" for v in versions),
@@ -147,6 +154,41 @@ def dataset_processing(request, pk):
     if request.GET.get("stan") == context["state"]:
         return HttpResponse(status=204)
     return render(request, "catalog/_versions_panel.html", context)
+
+
+@login_required
+@require_POST
+def column_classification(request, pk, version_no, column_id):
+    """Ręczna zmiana klasyfikacji kolumny (IAP-83). Dostęp: Administrator albo Steward zbioru."""
+    dataset = get_object_or_404(Dataset, pk=pk)
+    if not can_classify(request.user, dataset):
+        log_audit_event(
+            action=AuditAction.ACCESS_DENIED,
+            object_type="dataset",
+            object_id=dataset.pk,
+            request=request,
+            after={"required": "ADMIN or dataset STEWARD"},
+        )
+        raise PermissionDenied("Klasyfikację zmienia Administrator albo Steward tego zbioru.")
+    column = get_object_or_404(
+        DatasetColumn, pk=column_id, version__dataset=dataset, version__version_no=version_no
+    )
+    form = ColumnClassificationForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, "Wybierz klasyfikację z listy.")
+    else:
+        try:
+            changed = change_column_classification(
+                column, form.cleaned_data["classification"], by=request.user, request=request
+            )
+        except CatalogRuleError as exc:
+            messages.error(request, str(exc))
+        else:
+            if changed:
+                messages.success(request, "Zmieniono klasyfikację kolumny.")
+            else:
+                messages.info(request, "Kolumna ma już taką klasyfikację ustawioną ręcznie.")
+    return redirect(f"{reverse('catalog:dataset_detail', kwargs={'pk': dataset.pk})}?wersja={version_no}")
 
 
 def _require_manager(request, dataset):

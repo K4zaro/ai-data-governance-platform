@@ -59,6 +59,7 @@ Fragment w stanie końcowym (DONE, FAILED) nie ma hx-trigger, więc odpytywanie 
                             <tr>
                                 <th scope="col">{% trans "Kolumna" %}</th>
                                 <th scope="col">{% trans "Typ danych" %}</th>
+                                <th scope="col">{% trans "Klasyfikacja" %}</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -66,6 +67,25 @@ Fragment w stanie końcowym (DONE, FAILED) nie ma hx-trigger, więc odpytywanie 
                                 <tr>
                                     <td>{{ column.name }}</td>
                                     <td>{{ column.dtype_label }}</td>
+                                    <td>
+                                        {% if can_classify %}
+                                            <form method="post" class="d-flex gap-2 align-items-center" action="{% url 'catalog:column_classification' dataset.pk selected.version_no column.pk %}">
+                                                {% csrf_token %}
+                                                <select name="classification" class="form-select form-select-sm" aria-label="{% trans 'Klasyfikacja kolumny' %} {{ column.name }}">
+                                                    {% if not column.classification %}<option value="" selected>–</option>{% endif %}
+                                                    {% for value, label in classification_choices %}
+                                                        <option value="{{ value }}"{% if value == column.classification %} selected{% endif %}>{{ label }}</option>
+                                                    {% endfor %}
+                                                </select>
+                                                <button type="submit" class="btn btn-sm btn-outline-primary">{% trans "Zapisz" %}</button>
+                                            </form>
+                                        {% elif column.classification %}
+                                            {{ column.get_classification_display }}
+                                        {% else %}
+                                            –
+                                        {% endif %}
+                                        {% if column.classified_by == 'MANUAL' %}<span class="badge text-bg-light border ms-1">{% trans "ręcznie" %}</span>{% endif %}
+                                    </td>
                                 </tr>
                             {% endfor %}
                         </tbody>

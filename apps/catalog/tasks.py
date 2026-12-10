@@ -11,6 +11,7 @@ from celery.signals import worker_ready
 from django.db import transaction
 from django.utils import timezone
 
+from apps.catalog.classification_review import sync_contains_pii
 from apps.catalog.models import DatasetColumn, DatasetVersion
 from apps.catalog.profiling import ColumnProfile, ProfilingError, profile_csv
 from apps.catalog.storage import open_dataset_file
@@ -41,6 +42,7 @@ def profile_dataset_version(version_id: int) -> str | None:
     niczego nie zapisuje (ani statusu, ani kolumn) i tylko loguje pominięcie. Do bazy i logów trafiają
     wyłącznie identyfikatory, liczby, nazwy kolumn i typy, nigdy wartości z pliku.
     Klasyfikacja (IAP-11): każda kolumna dostaje ``classification`` i ``classified_by=AUTO``;
+    kolumny z ``classified_by=MANUAL`` (IAP-83) nie są nadpisywane;
     ``contains_pii`` jest ustawiane, gdy co najmniej jedna kolumna to PII albo SENSITIVE.
 
     Zwraca końcowy status albo ``None``, gdy zadanie zostało pominięte.
@@ -72,10 +74,21 @@ def profile_dataset_version(version_id: int) -> str | None:
             )
             if not owned:
                 raise _Superseded
-            DatasetColumn.objects.filter(version_id=version_id).delete()
-            DatasetColumn.objects.bulk_create(
-                _column_from_profile(version_id, column) for column in profile.columns
+            # IAP-83: kolumny poprawione ręcznie przez Stewarda (MANUAL) zostają bez zmian.
+            manual_names = set(
+                DatasetColumn.objects.filter(
+                    version_id=version_id, classified_by=ClassifiedBy.MANUAL
+                ).values_list("name", flat=True)
             )
+            DatasetColumn.objects.filter(version_id=version_id).exclude(
+                classified_by=ClassifiedBy.MANUAL
+            ).delete()
+            DatasetColumn.objects.bulk_create(
+                _column_from_profile(version_id, column)
+                for column in profile.columns
+                if column.name not in manual_names
+            )
+            sync_contains_pii(version_id)  # z kolumn w bazie, razem z ręcznymi
     except _Superseded:
         return _log_superseded(version_id)
     except ProfilingError as exc:

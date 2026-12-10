@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 
 from apps.accounts.roles import Role
 
-from .models import DatasetAssignment
+from .models import DatasetAssignment, DatasetColumn
 from .validation import ALLOWED_EXTENSION, validate_dataset_csv
 
 MAX_TAGS = 20
@@ -29,6 +29,16 @@ class _CsvFileForm(forms.Form):
         uploaded_file = self.cleaned_data["file"]
         validate_dataset_csv(uploaded_file)  # rzuca ValidationError z komunikatem po polsku
         return uploaded_file
+
+
+class ColumnClassificationForm(forms.Form):
+    """Wybór klasyfikacji kolumny przez Stewarda (IAP-83)."""
+
+    classification = forms.ChoiceField(
+        label="Klasyfikacja",
+        choices=DatasetColumn.Classification.choices,
+        widget=forms.Select(attrs={"class": "form-select form-select-sm"}),
+    )
 
 
 class NewVersionForm(_CsvFileForm):
