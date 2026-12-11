@@ -101,7 +101,14 @@ class QualityAssessment(models.Model):
 
 
 class QualitySettings(models.Model):
-    """Progi i wagi wymiarów. Zmienia tylko Administrator."""
+    """Progi i wagi wymiarów. Zmienia tylko Administrator.
+
+    Tabela ma zawsze jeden wiersz (id=1), utworzony migracją danych. Kod pobiera go
+    przez `QualitySettings.load()`; drugiego wiersza nie da się dodać (ograniczenie
+    w bazie), a jedyny wiersz nie daje się usunąć.
+    """
+
+    SINGLETON_ID = 1
 
     weights = models.JSONField(default=default_weights)
     dimension_threshold = models.FloatField(
@@ -120,6 +127,10 @@ class QualitySettings(models.Model):
         verbose_name_plural = "quality settings"
         constraints = [
             models.CheckConstraint(
+                condition=models.Q(id=1),
+                name="quality_settings_single_row",
+            ),
+            models.CheckConstraint(
                 condition=models.Q(dimension_threshold__gte=0.0, dimension_threshold__lte=100.0),
                 name="quality_settings_dimension_threshold_0_100",
             ),
@@ -128,6 +139,19 @@ class QualitySettings(models.Model):
                 name="quality_settings_dqs_threshold_0_100",
             ),
         ]
+
+    @classmethod
+    def load(cls) -> "QualitySettings":
+        """Zwraca jedyny wiersz ustawień (tworzy go z wartościami domyślnymi, jeśli brak)."""
+        obj, _ = cls.objects.get_or_create(pk=cls.SINGLETON_ID)
+        return obj
+
+    def save(self, *args, **kwargs):
+        self.pk = self.SINGLETON_ID
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise models.ProtectedError("Ustawień jakości nie można usunąć.", {self})
 
     def __str__(self):
         return f"Progi: wymiar {self.dimension_threshold}%, DQS {self.dqs_threshold}%"
