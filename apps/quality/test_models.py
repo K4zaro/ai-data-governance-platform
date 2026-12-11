@@ -5,6 +5,7 @@ from datetime import timedelta
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import ProtectedError
 from django.test import TestCase
 from django.utils import timezone
 
@@ -34,25 +35,63 @@ class QualityModelsTestBase(TestCase):
 
 
 class QualitySettingsTests(QualityModelsTestBase):
-    def test_defaults(self) -> None:
-        s = QualitySettings.objects.create()
+    def test_migration_creates_single_default_row(self) -> None:
+        self.assertEqual(QualitySettings.objects.count(), 1)
+        s = QualitySettings.objects.get()
+        self.assertEqual(s.pk, 1)
         self.assertEqual(s.dimension_threshold, 95.0)
         self.assertEqual(s.dqs_threshold, 80.0)
         self.assertEqual(set(s.weights), set(DIMENSIONS))
         self.assertEqual(set(s.weights.values()), {1})
 
-    def test_default_weights_are_not_shared_between_rows(self) -> None:
-        a = QualitySettings.objects.create()
+    def test_load_returns_the_same_row_every_time(self) -> None:
+        first = QualitySettings.load()
+        second = QualitySettings.load()
+        self.assertEqual(first.pk, second.pk)
+        self.assertEqual(QualitySettings.objects.count(), 1)
+
+    def test_load_recreates_defaults_if_row_is_missing(self) -> None:
+        QualitySettings.objects.all()._raw_delete(QualitySettings.objects.db)
+        s = QualitySettings.load()
+        self.assertEqual(QualitySettings.objects.count(), 1)
+        self.assertEqual(s.dqs_threshold, 80.0)
+
+    def test_changes_are_saved_in_the_same_row(self) -> None:
+        s = QualitySettings.load()
+        s.dqs_threshold = 70.0
+        s.weights = {**s.weights, "accuracy": 3}
+        s.save()
+        self.assertEqual(QualitySettings.objects.count(), 1)
+        reloaded = QualitySettings.load()
+        self.assertEqual(reloaded.dqs_threshold, 70.0)
+        self.assertEqual(reloaded.weights["accuracy"], 3)
+
+    def test_second_row_cannot_be_created(self) -> None:
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            QualitySettings.objects.create()
+        self.assertEqual(QualitySettings.objects.count(), 1)
+
+    def test_row_with_other_id_rejected_by_database(self) -> None:
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            QualitySettings.objects.bulk_create([QualitySettings(pk=2)])
+        self.assertEqual(QualitySettings.objects.count(), 1)
+
+    def test_instance_delete_is_blocked(self) -> None:
+        with self.assertRaises(ProtectedError):
+            QualitySettings.load().delete()
+        self.assertEqual(QualitySettings.objects.count(), 1)
+
+    def test_default_weights_are_not_shared_between_loads(self) -> None:
+        a = QualitySettings.load()
         a.weights["accuracy"] = 5
-        a.save()
-        b = QualitySettings.objects.create()
-        self.assertEqual(b.weights["accuracy"], 1)
+        self.assertEqual(QualitySettings.load().weights["accuracy"], 1)
 
     def test_threshold_out_of_range_rejected_by_validators(self) -> None:
         for field in ("dimension_threshold", "dqs_threshold"):
             for bad in (-1.0, 100.5):
                 with self.subTest(field=field, value=bad):
-                    s = QualitySettings(**{field: bad})
+                    s = QualitySettings.load()
+                    setattr(s, field, bad)
                     with self.assertRaises(ValidationError) as ctx:
                         s.full_clean()
                     self.assertIn(field, ctx.exception.error_dict)
@@ -61,7 +100,7 @@ class QualitySettingsTests(QualityModelsTestBase):
         for field in ("dimension_threshold", "dqs_threshold"):
             with self.subTest(field=field):
                 with self.assertRaises(IntegrityError), transaction.atomic():
-                    QualitySettings.objects.create(**{field: 101.0})
+                    QualitySettings.objects.filter(pk=1).update(**{field: 101.0})
 
 
 class QualityAssessmentTests(QualityModelsTestBase):
@@ -192,7 +231,7 @@ class QualityAuditStateTests(QualityModelsTestBase):
         self.assertNotIn("PL", str(state))
 
     def test_settings_state(self) -> None:
-        state = settings_audit_state(QualitySettings.objects.create())
+        state = settings_audit_state(QualitySettings.load())
         self.assertEqual(state["dimension_threshold"], 95.0)
         self.assertEqual(state["dqs_threshold"], 80.0)
         self.assertEqual(set(state["weights"]), set(DIMENSIONS))
@@ -211,7 +250,7 @@ class QualityAuditStateTests(QualityModelsTestBase):
             params={"min": 0},
             created_by=self.user,
         )
-        settings = QualitySettings.objects.create()
+        settings = QualitySettings.load()
         assessment = self._assessment()
         cases = [
             (AuditAction.QUALITY_RULE_CREATED, "quality_rule", rule.pk, None, rule_audit_state(rule)),
