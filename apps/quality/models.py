@@ -100,6 +100,16 @@ class QualityAssessment(models.Model):
         return f"Ocena {self.version} ({self.status})"
 
 
+class QualitySettingsQuerySet(models.QuerySet):
+    """Blokuje hurtowe usuwanie jedynego wiersza ustawień (jak AuditLogQuerySet)."""
+
+    def delete(self):
+        raise models.ProtectedError("Ustawień jakości nie można usunąć.", set())
+
+    def _raw_delete(self, using):
+        raise models.ProtectedError("Ustawień jakości nie można usunąć.", set())
+
+
 class QualitySettings(models.Model):
     """Progi i wagi wymiarów. Zmienia tylko Administrator.
 
@@ -121,6 +131,8 @@ class QualitySettings(models.Model):
         validators=[MinValueValidator(0.0), MaxValueValidator(100.0)],
         help_text="Próg alertu dla DQS (%)",
     )
+
+    objects = models.Manager.from_queryset(QualitySettingsQuerySet)()
 
     class Meta:
         db_table = "quality_settings"

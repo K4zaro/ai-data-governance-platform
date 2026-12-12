@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, models, transaction
 from django.db.models import ProtectedError
 from django.test import TestCase
 from django.utils import timezone
@@ -14,7 +14,7 @@ from apps.audit.services import log_audit_event
 from apps.catalog.models import Dataset, DatasetVersion
 
 from .audit import assessment_audit_state, rule_audit_state, settings_audit_state
-from .models import QualityAssessment, QualityRule, QualitySettings
+from .models import QualityAssessment, QualityRule, QualitySettings, default_weights
 
 User = get_user_model()
 
@@ -51,7 +51,8 @@ class QualitySettingsTests(QualityModelsTestBase):
         self.assertEqual(QualitySettings.objects.count(), 1)
 
     def test_load_recreates_defaults_if_row_is_missing(self) -> None:
-        QualitySettings.objects.all()._raw_delete(QualitySettings.objects.db)
+        # zwykły QuerySet omija blokadę z QualitySettingsQuerySet
+        models.QuerySet(QualitySettings)._raw_delete(QualitySettings.objects.db)
         s = QualitySettings.load()
         self.assertEqual(QualitySettings.objects.count(), 1)
         self.assertEqual(s.dqs_threshold, 80.0)
@@ -81,10 +82,24 @@ class QualitySettingsTests(QualityModelsTestBase):
             QualitySettings.load().delete()
         self.assertEqual(QualitySettings.objects.count(), 1)
 
-    def test_default_weights_are_not_shared_between_loads(self) -> None:
-        a = QualitySettings.load()
+    def test_queryset_delete_is_blocked(self) -> None:
+        s = QualitySettings.load()
+        s.dqs_threshold = 70.0
+        s.save()
+        for queryset in (QualitySettings.objects.all(), QualitySettings.objects.filter(pk=1)):
+            with self.assertRaises(ProtectedError):
+                queryset.delete()
+            with self.assertRaises(ProtectedError):
+                queryset._raw_delete(queryset.db)
+        self.assertEqual(QualitySettings.load().dqs_threshold, 70.0)
+
+    def test_default_weights_are_not_shared_between_instances(self) -> None:
+        a = QualitySettings()
+        b = QualitySettings()
+        self.assertIsNot(a.weights, b.weights)
         a.weights["accuracy"] = 5
-        self.assertEqual(QualitySettings.load().weights["accuracy"], 1)
+        self.assertEqual(b.weights["accuracy"], 1)
+        self.assertEqual(default_weights()["accuracy"], 1)
 
     def test_threshold_out_of_range_rejected_by_validators(self) -> None:
         for field in ("dimension_threshold", "dqs_threshold"):
