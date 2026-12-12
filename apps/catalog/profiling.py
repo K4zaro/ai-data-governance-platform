@@ -110,7 +110,7 @@ def read_csv_frame(stream: IO[bytes]) -> pd.DataFrame:
 
 
 def _profile_column(raw_name: object, values: pd.Series) -> ColumnProfile:
-    name = _clean_column_name(raw_name)
+    name = clean_column_name(raw_name)
     present = present_values(values)
     dtype = _dtype_of_present(present)
     result = classify_column(name, present, dtype=dtype)
@@ -185,5 +185,6 @@ def _rewind(stream: IO[bytes]) -> None:
         seek(0)
 
 
-def _clean_column_name(name: object) -> str:
+def clean_column_name(name: object) -> str:
+    """Nazwa kolumny w postaci zapisywanej w ``DatasetColumn.name`` (używa też ocena jakości)."""
     return str(name).strip()[:MAX_COLUMN_NAME_LENGTH]
