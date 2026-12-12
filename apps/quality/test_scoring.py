@@ -1,6 +1,7 @@
 """Testy obliczeń wymiarów jakości (IAP-96). Bez bazy: ramki budowane z tekstu CSV."""
 import io
 import json
+from datetime import datetime, timedelta, timezone
 
 from django.test import SimpleTestCase
 
@@ -13,8 +14,16 @@ from apps.quality.scoring import (
     assess_csv,
     completeness,
     round_score,
+    timeliness,
     uniqueness,
 )
+
+NOW = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
+
+
+def _uploaded(days: float) -> datetime:
+    """Data wgrania sprzed ``days`` dni względem ``NOW``."""
+    return NOW - timedelta(days=days)
 
 
 def _frame(text: str):
@@ -150,6 +159,45 @@ class UniquenessTests(SimpleTestCase):
 
         self.assertIsNone(result.score)
         self.assertEqual(result.duplicates, 0)
+
+
+class TimelinessTests(SimpleTestCase):
+    def test_within_sla_is_100(self):
+        for days in (0, 3.5, 7):
+            with self.subTest(days=days):
+                self.assertEqual(timeliness(_uploaded(days), 7, NOW).score, 100.0)
+
+    def test_linear_between_sla_and_double_sla(self):
+        self.assertAlmostEqual(timeliness(_uploaded(10.5), 7, NOW).score, 50.0)
+        self.assertAlmostEqual(timeliness(_uploaded(8), 7, NOW).score, 600 / 7)
+
+    def test_double_sla_and_older_is_0(self):
+        for days in (14, 15, 365):
+            with self.subTest(days=days):
+                self.assertEqual(timeliness(_uploaded(days), 7, NOW).score, 0.0)
+
+    def test_age_counts_fractions_of_a_day(self):
+        # SLA = 1 dzień: 36 h to 1.5 dnia → 50%, a nie skok ze 100% na 0%.
+        result = timeliness(NOW - timedelta(hours=36), 1, NOW)
+
+        self.assertAlmostEqual(result.age_days, 1.5)
+        self.assertAlmostEqual(result.score, 50.0)
+        self.assertAlmostEqual(timeliness(NOW - timedelta(hours=30), 1, NOW).score, 75.0)
+
+    def test_without_sla_is_not_assessed(self):
+        result = timeliness(_uploaded(100), None, NOW)
+
+        self.assertIsNone(result.score)
+        self.assertAlmostEqual(result.age_days, 100)
+
+    def test_zero_sla_is_not_assessed(self):
+        self.assertIsNone(timeliness(_uploaded(1), 0, NOW).score)
+
+    def test_upload_in_the_future_counts_as_fresh(self):
+        result = timeliness(NOW + timedelta(hours=2), 7, NOW)
+
+        self.assertEqual(result.score, 100.0)
+        self.assertEqual(result.age_days, 0.0)
 
 
 class RoundScoreTests(SimpleTestCase):

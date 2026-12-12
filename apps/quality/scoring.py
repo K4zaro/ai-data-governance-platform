@@ -13,6 +13,7 @@ zaokrąglenie do ``SCORE_DECIMALS`` miejsc następuje dopiero przy składaniu wy
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import IO
 
 import pandas as pd
@@ -105,6 +106,34 @@ def _comparable(values: pd.Series) -> pd.Series:
     """Wartości do porównania: bez spacji na brzegach, każdy zapis braku jako ``None``."""
     text = values.astype(str).str.strip()
     return text.where(~missing_mask(text), None)
+
+
+@dataclass(frozen=True)
+class TimelinessResult:
+    score: float | None  # None = nieoceniona (brak SLA)
+    age_days: float  # wiek danych w dniach, z częścią ułamkową (36 h = 1.5)
+    sla_days: int | None
+
+
+def timeliness(uploaded_at: datetime, sla_days: int | None, now: datetime) -> TimelinessResult:
+    """Aktualność: 100% gdy wiek ≤ SLA, 0% gdy wiek ≥ 2 × SLA, liniowo pomiędzy.
+
+    Wiek danych = czas od wgrania wersji (``DatasetVersion.uploaded_at``) do chwili oceny,
+    w dniach z częścią ułamkową, żeby wynik spadał płynnie (przy SLA = 1 dzień pełne doby
+    przeskakiwałyby ze 100% od razu na 0%). Data wgrania późniejsza niż chwila oceny
+    (rozjechane zegary) liczy się jak wiek 0. Brak SLA albo SLA ≤ 0 (``refresh_sla_days``
+    dopuszcza 0 do czasu walidacji z IAP-88): aktualność nieoceniona.
+    """
+    age_days = max((now - uploaded_at) / timedelta(days=1), 0.0)
+    if sla_days is None or sla_days <= 0:
+        return TimelinessResult(score=None, age_days=age_days, sla_days=sla_days)
+    if age_days <= sla_days:
+        score = 100.0
+    elif age_days >= 2 * sla_days:
+        score = 0.0
+    else:
+        score = (2 * sla_days - age_days) / sla_days * 100
+    return TimelinessResult(score=score, age_days=age_days, sla_days=sla_days)
 
 
 WARNING_KEY_COLUMNS_MISSING = "KEY_COLUMNS_MISSING"
