@@ -19,6 +19,7 @@ from typing import IO
 import pandas as pd
 
 from apps.catalog.profiling import clean_column_name, missing_mask, read_csv_frame
+from apps.quality.models import default_weights
 
 SCORE_DECIMALS = 2
 
@@ -134,6 +135,28 @@ def timeliness(uploaded_at: datetime, sla_days: int | None, now: datetime) -> Ti
     else:
         score = (2 * sla_days - age_days) / sla_days * 100
     return TimelinessResult(score=score, age_days=age_days, sla_days=sla_days)
+
+
+def dqs(scores: dict[str, float | None], weights: dict[str, float] | None = None) -> float | None:
+    """DQS = Σ (w × W) / Σ w, gdzie sumy obejmują tylko wymiary ocenione.
+
+    ``scores``: wyniki wymiarów (klucze jak w ``default_weights()``), ``None`` = nieoceniony.
+    Należy podawać wyniki dokładne, nie zaokrąglone. ``weights``: ``QualitySettings.weights``;
+    ``None`` = wagi domyślne (równe). Wymiar bez wagi albo z wagą ≤ 0 nie wchodzi do DQS,
+    choć sam pozostaje oceniony. Gdy żaden oceniony wymiar nie ma dodatniej wagi
+    (w tym gdy nic nie oceniono), DQS jest nieoceniony (``None``), a nie 0%.
+    """
+    weights = default_weights() if weights is None else weights
+    weighted_sum = 0.0
+    weight_sum = 0.0
+    for dimension in default_weights():
+        score = scores.get(dimension)
+        weight = weights.get(dimension, 0)
+        if score is None or weight <= 0:
+            continue
+        weighted_sum += weight * score
+        weight_sum += weight
+    return None if weight_sum == 0 else weighted_sum / weight_sum
 
 
 WARNING_KEY_COLUMNS_MISSING = "KEY_COLUMNS_MISSING"

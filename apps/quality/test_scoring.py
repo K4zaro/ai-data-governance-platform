@@ -13,6 +13,7 @@ from apps.quality.scoring import (
     ColumnCompleteness,
     assess_csv,
     completeness,
+    dqs,
     round_score,
     timeliness,
     uniqueness,
@@ -198,6 +199,64 @@ class TimelinessTests(SimpleTestCase):
 
         self.assertEqual(result.score, 100.0)
         self.assertEqual(result.age_days, 0.0)
+
+
+ALL_ASSESSED = {
+    "completeness": 90.0,
+    "uniqueness": 80.0,
+    "accuracy": 70.0,
+    "consistency": 60.0,
+    "timeliness": 50.0,
+}
+
+
+class DqsTests(SimpleTestCase):
+    def test_equal_default_weights_give_mean(self):
+        self.assertAlmostEqual(dqs(ALL_ASSESSED), 70.0)
+
+    def test_weighted_mean(self):
+        weights = {"completeness": 3, "uniqueness": 1, "accuracy": 0, "consistency": 0,
+                   "timeliness": 1}
+
+        # (3·90 + 1·80 + 1·50) / (3 + 1 + 1) = 400 / 5
+        self.assertAlmostEqual(dqs(ALL_ASSESSED, weights), 80.0)
+
+    def test_only_assessed_dimensions_count(self):
+        scores = {"completeness": 90.0, "uniqueness": 70.0, "accuracy": None,
+                  "consistency": None, "timeliness": None}
+
+        self.assertAlmostEqual(dqs(scores), 80.0)  # a nie (90 + 70 + 0 + 0 + 0) / 5
+
+    def test_missing_score_key_is_not_assessed(self):
+        self.assertAlmostEqual(dqs({"completeness": 90.0, "timeliness": 70.0}), 80.0)
+
+    def test_nothing_assessed_is_not_assessed(self):
+        self.assertIsNone(dqs(dict.fromkeys(ALL_ASSESSED)))
+        self.assertIsNone(dqs({}))
+
+    def test_only_zero_weight_dimensions_assessed_is_not_assessed(self):
+        scores = {"completeness": 90.0, "uniqueness": 80.0}
+        weights = {"completeness": 0, "uniqueness": 0, "accuracy": 1, "consistency": 1,
+                   "timeliness": 1}
+
+        self.assertIsNone(dqs(scores, weights))
+
+    def test_zero_weight_dimension_does_not_lower_dqs(self):
+        scores = {"completeness": 100.0, "uniqueness": 0.0}
+        weights = {"completeness": 1, "uniqueness": 0, "accuracy": 1, "consistency": 1,
+                   "timeliness": 1}
+
+        self.assertEqual(dqs(scores, weights), 100.0)
+
+    def test_uses_exact_scores_not_rounded(self):
+        # 50, 33.333…, 83.333…: z dokładnych 166.66…/3 = 55.555… → 55.56;
+        # z zaokrąglonych (50 + 33.33 + 83.33) / 3 = 55.553… → 55.55.
+        scores = {"completeness": 50.0, "uniqueness": 100 / 3, "timeliness": 500 / 6}
+
+        self.assertEqual(round_score(dqs(scores)), 55.56)
+
+    def test_unknown_dimension_is_ignored(self):
+        self.assertAlmostEqual(dqs({"completeness": 80.0, "inny": 0.0}), 80.0)
 
 
 class RoundScoreTests(SimpleTestCase):
