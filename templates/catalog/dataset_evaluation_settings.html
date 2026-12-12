@@ -1,0 +1,66 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{% trans "Ustawienia oceny" %} – {{ dataset.name }} | Data Governance{% endblock %}
+
+{% block content %}
+<nav aria-label="{% trans 'Ścieżka' %}">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item"><a href="{% url 'catalog:dataset_list' %}">{% trans "Katalog" %}</a></li>
+        <li class="breadcrumb-item"><a href="{% url 'catalog:dataset_detail' dataset.pk %}">{{ dataset.name }}</a></li>
+        <li class="breadcrumb-item active" aria-current="page">{% trans "Ustawienia oceny" %}</li>
+    </ol>
+</nav>
+
+<h1 class="h3 mb-1">{% trans "Ustawienia oceny zbioru" %}</h1>
+<p class="text-body-secondary mb-4">{% trans "SLA służy do oceny aktualności, a klucz do oceny unikalności." %}</p>
+
+<form method="post" class="col-lg-8" novalidate>
+    {% csrf_token %}
+    {% if form.non_field_errors %}
+        <div class="alert alert-danger" role="alert">
+            {% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}
+        </div>
+    {% endif %}
+
+    {% with field=form.refresh_sla_days %}
+        <div class="mb-4">
+            <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            <div class="form-text">{{ field.help_text }}</div>
+            {% for error in field.errors %}<div class="text-danger small mt-1" role="alert">{{ error }}</div>{% endfor %}
+        </div>
+    {% endwith %}
+
+    {% if 'key_columns' in form.fields %}
+        {% with field=form.key_columns %}
+            <fieldset class="mb-4">
+                <legend class="form-label fs-6">
+                    {{ field.label }}
+                    <span class="text-body-secondary small">({% blocktrans with no=version.version_no %}kolumny wersji {{ no }}{% endblocktrans %})</span>
+                </legend>
+                {% if missing_key_columns %}
+                    <div class="alert alert-warning py-2" role="status">
+                        {% blocktrans with names=missing_key_columns|join:", " %}Zapisane kolumny klucza {{ names }} nie występują w najnowszej wersji. Po zapisaniu zostaną usunięte z klucza.{% endblocktrans %}
+                    </div>
+                {% endif %}
+                {% for choice in field %}
+                    <div class="form-check">
+                        {{ choice.tag }}
+                        <label class="form-check-label" for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label>
+                    </div>
+                {% endfor %}
+                <div class="form-text">{{ field.help_text }}</div>
+                {% for error in field.errors %}<div class="text-danger small mt-1" role="alert">{{ error }}</div>{% endfor %}
+            </fieldset>
+        {% endwith %}
+    {% else %}
+        <p class="alert alert-info" role="status">
+            {% trans "Kolumny klucza można wybrać po przetworzeniu pierwszej wersji zbioru." %}
+        </p>
+    {% endif %}
+
+    <button class="btn btn-primary" type="submit">{% trans "Zapisz" %}</button>
+    <a class="btn btn-link" href="{% url 'catalog:dataset_detail' dataset.pk %}">{% trans "Anuluj" %}</a>
+</form>
+{% endblock %}

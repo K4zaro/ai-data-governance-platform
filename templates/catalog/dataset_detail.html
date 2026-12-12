@@ -32,5 +32,26 @@
     {% endif %}
 </p>
 
+<section class="mb-4" aria-labelledby="evaluation-settings-heading">
+    <h2 class="h5" id="evaluation-settings-heading">{% trans "Ustawienia oceny" %}</h2>
+    <dl class="row mb-2">
+        <dt class="col-sm-3">{% trans "SLA odświeżania" %}</dt>
+        <dd class="col-sm-9">
+            {% if dataset.refresh_sla_days %}
+                {% blocktrans count days=dataset.refresh_sla_days %}{{ days }} dzień{% plural %}{{ days }} dni{% endblocktrans %}
+            {% else %}
+                {% trans "nie ustawiono – aktualność nie będzie oceniana" %}
+            {% endif %}
+        </dd>
+        <dt class="col-sm-3">{% trans "Klucz unikalności" %}</dt>
+        <dd class="col-sm-9">
+            {% if dataset.key_columns %}{{ dataset.key_columns|join:", " }}{% else %}{% trans "cały wiersz" %}{% endif %}
+        </dd>
+    </dl>
+    {% if can_edit_evaluation_settings %}
+        <a class="btn btn-outline-secondary btn-sm" href="{% url 'catalog:dataset_evaluation_settings' dataset.pk %}">{% trans "Zmień ustawienia oceny" %}</a>
+    {% endif %}
+</section>
+
 {% include 'catalog/_versions_panel.html' %}
 {% endblock %}

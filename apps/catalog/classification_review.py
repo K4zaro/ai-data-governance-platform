@@ -8,24 +8,18 @@ from __future__ import annotations
 
 from django.db import transaction
 
-from apps.accounts.permissions import has_any_role
-from apps.accounts.roles import Role
 from apps.audit.models import AuditAction
 from apps.audit.services import log_audit_event
 
-from .assignments import CatalogRuleError
-from .models import Dataset, DatasetAssignment, DatasetColumn, DatasetVersion
+from .assignments import CatalogRuleError, is_steward_or_admin
+from .models import Dataset, DatasetColumn, DatasetVersion
 
 PERSONAL_DATA = frozenset({DatasetColumn.Classification.PII, DatasetColumn.Classification.SENSITIVE})
 
 
 def can_classify(user, dataset: Dataset) -> bool:
     """Klasyfikację zmienia Administrator albo Steward przypisany do tego zbioru."""
-    if not user.is_authenticated or not user.is_active:
-        return False
-    if has_any_role(user, Role.ADMIN):
-        return True
-    return dataset.assignments.filter(user=user, role=DatasetAssignment.Role.STEWARD).exists()
+    return is_steward_or_admin(user, dataset)
 
 
 def sync_contains_pii(version_id: int) -> bool:

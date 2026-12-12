@@ -19,7 +19,19 @@ from apps.audit.models import AuditAction
 from apps.audit.services import log_audit_event
 
 from .classification_review import can_classify, change_column_classification
-from .forms import AssignmentForm, ColumnClassificationForm, DatasetUploadForm, NewVersionForm
+from .evaluation_settings import (
+    available_key_columns,
+    can_edit_evaluation_settings,
+    latest_processed_version,
+    update_evaluation_settings,
+)
+from .forms import (
+    AssignmentForm,
+    ColumnClassificationForm,
+    DatasetUploadForm,
+    EvaluationSettingsForm,
+    NewVersionForm,
+)
 from .profiling import DTYPE_LABELS
 from .models import Dataset, DatasetAssignment, DatasetColumn, DatasetVersion
 from .services import (
@@ -124,7 +136,50 @@ def dataset_detail(request, pk):
     context = _versions_panel_context(request, dataset)
     context["can_upload_version"] = can_upload_version(request.user, dataset)
     context["accepts_new_versions"] = accepts_new_versions(dataset)
+    context["can_edit_evaluation_settings"] = can_edit_evaluation_settings(request.user, dataset)
     return render(request, "catalog/dataset_detail.html", context)
+
+
+@login_required
+def dataset_evaluation_settings(request, pk):
+    """SLA odświeżania i klucz unikalności zbioru (IAP-88). Dostęp: Administrator albo Steward zbioru."""
+    dataset = get_object_or_404(Dataset, pk=pk)
+    if not can_edit_evaluation_settings(request.user, dataset):
+        log_audit_event(
+            action=AuditAction.ACCESS_DENIED,
+            object_type="dataset",
+            object_id=dataset.pk,
+            request=request,
+            after={"required": "ADMIN or dataset STEWARD"},
+        )
+        raise PermissionDenied("Ustawienia oceny zmienia Administrator albo Steward tego zbioru.")
+
+    version = latest_processed_version(dataset)
+    columns = available_key_columns(version)
+    missing_key_columns = [name for name in dataset.key_columns if name not in columns]
+    initial = {"refresh_sla_days": dataset.refresh_sla_days, "key_columns": dataset.key_columns}
+    data = request.POST if request.method == "POST" else None
+    form = EvaluationSettingsForm(data, initial=initial, columns=columns)
+    if request.method == "POST" and form.is_valid():
+        changed = update_evaluation_settings(
+            dataset,
+            refresh_sla_days=form.cleaned_data["refresh_sla_days"],
+            key_columns=form.cleaned_data["key_columns"] if columns else None,
+            by=request.user,
+            request=request,
+        )
+        if changed:
+            messages.success(request, "Zapisano ustawienia oceny zbioru.")
+        else:
+            messages.info(request, "Ustawienia oceny się nie zmieniły.")
+        return redirect("catalog:dataset_detail", pk=dataset.pk)
+    context = {
+        "dataset": dataset,
+        "form": form,
+        "version": version,
+        "missing_key_columns": missing_key_columns,
+    }
+    return render(request, "catalog/dataset_evaluation_settings.html", context)
 
 
 @require_GET
