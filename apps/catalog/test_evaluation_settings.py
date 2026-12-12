@@ -234,11 +234,47 @@ class EvaluationSettingsTests(TestCase):
         self.post(sla="7", keys=["id"])
 
         log = self.settings_logs().get()
+        id_column = self.v2.columns.get(name="id")
         self.assertEqual(log.actor, self.steward)
         self.assertEqual(log.object_type, "dataset")
         self.assertEqual(log.object_id, str(self.dataset.pk))
-        self.assertEqual(log.before, {"refresh_sla_days": None, "key_columns": []})
-        self.assertEqual(log.after, {"refresh_sla_days": 7, "key_columns": ["id"]})
+        self.assertEqual(
+            log.before, {"refresh_sla_days": None, "key_columns_version_id": self.v2.pk, "key_column_ids": []}
+        )
+        self.assertEqual(
+            log.after,
+            {"refresh_sla_days": 7, "key_columns_version_id": self.v2.pk, "key_column_ids": [id_column.pk]},
+        )
+
+    def test_audit_log_has_no_column_names(self) -> None:
+        # Nagłówki wyglądające jak dane osobowe (np. plik bez nagłówka) nie mogą zablokować zapisu.
+        for name in ("jan.kowalski@example.com", "44051401458"):
+            DatasetColumn.objects.create(version=self.v2, name=name, dtype=DTYPE_STRING)
+
+        response = self.post(sla="7", keys=["jan.kowalski@example.com", "44051401458"])
+
+        self.assertRedirects(response, self.card_url)
+        self.dataset.refresh_from_db()
+        self.assertEqual(self.dataset.key_columns, ["jan.kowalski@example.com", "44051401458"])
+        log = self.settings_logs().get()
+        self.assertNotIn("kowalski", str(log.after))
+        self.assertNotIn("44051401458", str(log.after))
+        self.assertEqual(len(log.after["key_column_ids"]), 2)
+
+    def test_only_sla_change_works_with_personal_looking_key(self) -> None:
+        DatasetColumn.objects.create(version=self.v2, name="anna.nowak@example.com", dtype=DTYPE_STRING)
+        Dataset.objects.filter(pk=self.dataset.pk).update(key_columns=["anna.nowak@example.com"])
+
+        self.assertRedirects(self.post(sla="30", keys=["anna.nowak@example.com"]), self.card_url)
+        self.dataset.refresh_from_db()
+        self.assertEqual(self.dataset.refresh_sla_days, 30)
+
+    def test_key_column_missing_in_version_is_logged_as_none(self) -> None:
+        Dataset.objects.filter(pk=self.dataset.pk).update(key_columns=["stara_kolumna"])
+
+        self.post(sla="7", keys=["id"])
+
+        self.assertEqual(self.settings_logs().get().before["key_column_ids"], [None])
 
     def test_saving_unchanged_settings_is_not_logged(self) -> None:
         self.post(sla="7", keys=["id"])
