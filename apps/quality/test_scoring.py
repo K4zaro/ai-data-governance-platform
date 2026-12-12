@@ -289,6 +289,7 @@ class AssessCsvTests(SimpleTestCase):
                     "email": {"completeness": 75.0, "missing": 1},
                 },
                 "uniqueness": {"key_columns": [], "duplicates": 1},
+                "timeliness": {"sla_days": None, "age_days": None},
                 "warnings": [],
             },
         )
@@ -299,13 +300,58 @@ class AssessCsvTests(SimpleTestCase):
         self.assertEqual(result.uniqueness, 66.67)
         self.assertEqual(result.column_details["uniqueness"]["key_columns"], ["id"])
 
-    def test_dimensions_outside_iap_96_are_not_assessed(self):
+    def test_accuracy_and_consistency_are_not_assessed_yet(self):
         result = _assess("a\n1\n")
 
         self.assertIsNone(result.accuracy)  # IAP-90
         self.assertIsNone(result.consistency)  # IAP-90
-        self.assertIsNone(result.timeliness)  # IAP-97
-        self.assertIsNone(result.dqs)  # IAP-97
+
+    def test_without_upload_date_or_sla_timeliness_is_not_assessed(self):
+        without_date = _assess("a\n1\n", sla_days=7, now=NOW)
+        without_sla = _assess("a\n1\n", uploaded_at=_uploaded(3), now=NOW)
+
+        self.assertIsNone(without_date.timeliness)
+        self.assertIsNone(without_sla.timeliness)
+        self.assertEqual(
+            without_sla.column_details["timeliness"], {"sla_days": None, "age_days": 3.0}
+        )
+
+    def test_timeliness_and_dqs(self):
+        # Kompletność 87.5, unikalność 75, aktualność: 10.5 dnia przy SLA 7 → 50.
+        result = _assess(
+            "id,email\n1,a@x.pl\n2,\n3,c@x.pl\n1,a@x.pl\n",
+            uploaded_at=_uploaded(10.5),
+            sla_days=7,
+            now=NOW,
+        )
+
+        self.assertEqual(result.timeliness, 50.0)
+        self.assertEqual(result.dqs, 70.83)  # (87.5 + 75 + 50) / 3 = 70.833…
+        self.assertEqual(result.column_details["timeliness"], {"sla_days": 7, "age_days": 10.5})
+
+    def test_dqs_uses_weights(self):
+        weights = {"completeness": 1, "uniqueness": 0, "accuracy": 1, "consistency": 1,
+                   "timeliness": 3}
+
+        result = _assess(
+            "id,email\n1,a@x.pl\n2,\n3,c@x.pl\n1,a@x.pl\n",
+            uploaded_at=_uploaded(10.5),
+            sla_days=7,
+            weights=weights,
+            now=NOW,
+        )
+
+        self.assertEqual(result.dqs, 59.38)  # (1·87.5 + 3·50) / 4 = 59.375
+
+    def test_dqs_without_timeliness_counts_assessed_only(self):
+        result = _assess("id,email\n1,a@x.pl\n2,\n3,c@x.pl\n1,a@x.pl\n")
+
+        self.assertEqual(result.dqs, 81.25)  # (87.5 + 75) / 2
+
+    def test_now_defaults_to_current_time(self):
+        result = _assess("a\n1\n", uploaded_at=datetime.now(timezone.utc), sla_days=7)
+
+        self.assertEqual(result.timeliness, 100.0)
 
     def test_scores_are_rounded_to_two_decimals(self):
         result = _assess("a,b\n1,x\nNULL,x\nNULL,x\n")
@@ -328,6 +374,7 @@ class AssessCsvTests(SimpleTestCase):
 
         self.assertIsNone(result.completeness)
         self.assertIsNone(result.uniqueness)
+        self.assertIsNone(result.dqs)
         self.assertEqual(result.column_details["row_count"], 0)
 
     def test_column_details_contain_no_file_values(self):

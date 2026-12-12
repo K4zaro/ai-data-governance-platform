@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from typing import IO
 
 import pandas as pd
+from django.utils import timezone
 
 from apps.catalog.profiling import clean_column_name, missing_mask, read_csv_frame
 from apps.quality.models import default_weights
@@ -166,8 +167,8 @@ WARNING_KEY_COLUMNS_MISSING = "KEY_COLUMNS_MISSING"
 class AssessmentResult:
     """Wynik oceny wersji: pola jak w ``QualityAssessment``, wyniki zaokrąglone do zapisu.
 
-    ``None`` = wymiar nieoceniony. Poprawność i spójność liczy IAP-90, aktualność i DQS IAP-97;
-    do tego czasu pozostają ``None``.
+    ``None`` = wymiar nieoceniony. Poprawność i spójność liczy IAP-90; do tego czasu pozostają
+    ``None`` i nie wchodzą do DQS.
     """
 
     completeness: float | None = None
@@ -191,18 +192,52 @@ class AssessmentResult:
         }
 
 
-def assess_csv(stream: IO[bytes], *, key_columns=()) -> AssessmentResult:
-    """Główna funkcja oceny: czyta plik wersji i liczy wymiary jakości.
+def assess_csv(
+    stream: IO[bytes],
+    *,
+    key_columns=(),
+    uploaded_at: datetime | None = None,
+    sla_days: int | None = None,
+    weights: dict[str, float] | None = None,
+    now: datetime | None = None,
+) -> AssessmentResult:
+    """Główna funkcja oceny: czyta plik wersji i liczy wymiary jakości oraz DQS.
 
-    ``key_columns`` to klucz unikalności zbioru (``Dataset.key_columns``, IAP-88); pusty = cały
-    wiersz. Plik jest czytany tak samo jak przy profilowaniu (``read_csv_frame``), więc gdy nie
-    da się go odczytać, rzuca ``ProfilingError`` z komunikatem bez wartości z pliku.
+    Parametry pobiera z bazy wywołujący (zadanie w tle, IAP-87):
+
+    - ``key_columns``: klucz unikalności (``Dataset.key_columns``, IAP-88); pusty = cały wiersz,
+    - ``uploaded_at``: data wgrania wersji (``DatasetVersion.uploaded_at``),
+    - ``sla_days``: SLA odświeżania (``Dataset.refresh_sla_days``); brak = aktualność
+      nieoceniona,
+    - ``weights``: wagi wymiarów (``QualitySettings.weights``); brak = wagi domyślne (równe),
+    - ``now``: chwila oceny; domyślnie teraz.
+
+    Plik jest czytany tak samo jak przy profilowaniu (``read_csv_frame``), więc gdy nie da się
+    go odczytać, rzuca ``ProfilingError`` z komunikatem bez wartości z pliku.
     """
-    return assess_frame(read_csv_frame(stream), key_columns=key_columns)
+    return assess_frame(
+        read_csv_frame(stream),
+        key_columns=key_columns,
+        uploaded_at=uploaded_at,
+        sla_days=sla_days,
+        weights=weights,
+        now=now,
+    )
 
 
-def assess_frame(frame: pd.DataFrame, *, key_columns=()) -> AssessmentResult:
-    """Liczy wymiary dla odczytanej ramki i składa wynik do zapisu.
+def assess_frame(
+    frame: pd.DataFrame,
+    *,
+    key_columns=(),
+    uploaded_at: datetime | None = None,
+    sla_days: int | None = None,
+    weights: dict[str, float] | None = None,
+    now: datetime | None = None,
+) -> AssessmentResult:
+    """Liczy wymiary dla odczytanej ramki i składa wynik do zapisu (parametry jak ``assess_csv``).
+
+    DQS jest liczony z wyników dokładnych; zaokrąglane są dopiero zapisywane liczby.
+    Bez ``uploaded_at`` aktualność pozostaje nieoceniona.
 
     ``column_details`` (JSON, bez wartości z pliku)::
 
@@ -210,11 +245,18 @@ def assess_frame(frame: pd.DataFrame, *, key_columns=()) -> AssessmentResult:
             "row_count": 4,
             "columns": {"email": {"completeness": 75.0, "missing": 1}, ...},
             "uniqueness": {"key_columns": [], "duplicates": 1},
+            "timeliness": {"sla_days": 7, "age_days": 9.5},
             "warnings": [{"code": "KEY_COLUMNS_MISSING", "columns": ["id"], "message": "..."}],
         }
     """
     completeness_result = completeness(frame)
     uniqueness_result = uniqueness(frame, key_columns)
+    timeliness_result = (
+        None
+        if uploaded_at is None
+        else timeliness(uploaded_at, sla_days, timezone.now() if now is None else now)
+    )
+    timeliness_score = None if timeliness_result is None else timeliness_result.score
 
     warnings = []
     if uniqueness_result.missing_key_columns:
@@ -237,10 +279,23 @@ def assess_frame(frame: pd.DataFrame, *, key_columns=()) -> AssessmentResult:
             "key_columns": uniqueness_result.key_columns,
             "duplicates": uniqueness_result.duplicates,
         },
+        "timeliness": {
+            "sla_days": sla_days,
+            "age_days": None
+            if timeliness_result is None
+            else round_score(timeliness_result.age_days),
+        },
         "warnings": warnings,
+    }
+    scores = {
+        "completeness": completeness_result.score,
+        "uniqueness": uniqueness_result.score,
+        "timeliness": timeliness_score,
     }
     return AssessmentResult(
         completeness=round_score(completeness_result.score),
         uniqueness=round_score(uniqueness_result.score),
+        timeliness=round_score(timeliness_score),
+        dqs=round_score(dqs(scores, weights)),
         column_details=column_details,
     )
