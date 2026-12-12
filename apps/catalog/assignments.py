@@ -31,6 +31,15 @@ def can_manage_assignments(user, dataset: Dataset) -> bool:
     return dataset.assignments.filter(user=user, role=DatasetAssignment.Role.OWNER).exists()
 
 
+def is_steward_or_admin(user, dataset: Dataset) -> bool:
+    """Administrator albo Steward przypisany do tego zbioru (klasyfikacja, ustawienia oceny)."""
+    if not user.is_authenticated or not user.is_active:
+        return False
+    if has_any_role(user, Role.ADMIN):
+        return True
+    return dataset.assignments.filter(user=user, role=DatasetAssignment.Role.STEWARD).exists()
+
+
 def missing_roles(dataset: Dataset) -> list[str]:
     """Role przy zbiorze, których brakuje do aktywacji (puste = można aktywować)."""
     present = set(dataset.assignments.values_list("role", flat=True))
