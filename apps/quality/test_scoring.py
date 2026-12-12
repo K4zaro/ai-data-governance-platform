@@ -1,11 +1,16 @@
 """Testy obliczeń wymiarów jakości (IAP-96). Bez bazy: ramki budowane z tekstu CSV."""
 import io
+import json
 
 from django.test import SimpleTestCase
 
-from apps.catalog.profiling import read_csv_frame
+from apps.catalog.profiling import ProfilingError, read_csv_frame
+from apps.quality.models import QualityAssessment
 from apps.quality.scoring import (
+    WARNING_KEY_COLUMNS_MISSING,
+    AssessmentResult,
     ColumnCompleteness,
+    assess_csv,
     completeness,
     round_score,
     uniqueness,
@@ -155,3 +160,86 @@ class RoundScoreTests(SimpleTestCase):
 
     def test_none_stays_none(self):
         self.assertIsNone(round_score(None))
+
+
+def _assess(text: str, **kwargs) -> AssessmentResult:
+    return assess_csv(io.BytesIO(text.encode("utf-8")), **kwargs)
+
+
+class AssessCsvTests(SimpleTestCase):
+    def test_scores_and_column_details(self):
+        # 4 wiersze × 2 kolumny: id 0 braków, email 1 brak → 7/8; wiersz 4 powtarza wiersz 1.
+        result = _assess("id,email\n1,a@x.pl\n2,\n3,c@x.pl\n1,a@x.pl\n")
+
+        self.assertEqual(result.completeness, 87.5)
+        self.assertEqual(result.uniqueness, 75.0)
+        self.assertEqual(
+            result.column_details,
+            {
+                "row_count": 4,
+                "columns": {
+                    "id": {"completeness": 100.0, "missing": 0},
+                    "email": {"completeness": 75.0, "missing": 1},
+                },
+                "uniqueness": {"key_columns": [], "duplicates": 1},
+                "warnings": [],
+            },
+        )
+
+    def test_uses_key_columns(self):
+        result = _assess("id,v\n1,a\n1,b\n2,c\n", key_columns=["id"])
+
+        self.assertEqual(result.uniqueness, 66.67)
+        self.assertEqual(result.column_details["uniqueness"]["key_columns"], ["id"])
+
+    def test_dimensions_outside_iap_96_are_not_assessed(self):
+        result = _assess("a\n1\n")
+
+        self.assertIsNone(result.accuracy)  # IAP-90
+        self.assertIsNone(result.consistency)  # IAP-90
+        self.assertIsNone(result.timeliness)  # IAP-97
+        self.assertIsNone(result.dqs)  # IAP-97
+
+    def test_scores_are_rounded_to_two_decimals(self):
+        result = _assess("a,b\n1,x\nNULL,x\nNULL,x\n")
+
+        self.assertEqual(result.completeness, 66.67)  # 4/6
+        self.assertEqual(result.uniqueness, 66.67)  # 2/3
+        self.assertEqual(result.column_details["columns"]["a"]["completeness"], 33.33)
+
+    def test_missing_key_column_leaves_uniqueness_not_assessed_with_warning(self):
+        result = _assess("a,b\n1,x\n", key_columns=["a", "pesel"])
+
+        self.assertIsNone(result.uniqueness)
+        self.assertEqual(result.completeness, 100.0)
+        [warning] = result.column_details["warnings"]
+        self.assertEqual(warning["code"], WARNING_KEY_COLUMNS_MISSING)
+        self.assertEqual(warning["columns"], ["pesel"])
+
+    def test_file_without_rows_has_no_scores(self):
+        result = _assess("a,b\n")
+
+        self.assertIsNone(result.completeness)
+        self.assertIsNone(result.uniqueness)
+        self.assertEqual(result.column_details["row_count"], 0)
+
+    def test_column_details_contain_no_file_values(self):
+        values = ["90010112345", "jan.kowalski@example.com", "Tajna-Wartosc"]
+        text = "pesel,email,uwagi\n" + ",".join(values) + "\n" + ",".join(values) + "\n"
+
+        result = _assess(text)
+
+        stored = json.dumps(result.as_model_fields(), ensure_ascii=False)
+        for value in values:
+            self.assertNotIn(value, stored)
+
+    def test_model_fields_match_quality_assessment(self):
+        fields = _assess("a\n1\n").as_model_fields()
+
+        model_fields = {f.name for f in QualityAssessment._meta.get_fields()}
+        self.assertLessEqual(set(fields), model_fields)
+        json.dumps(fields)  # column_details musi dać się zapisać jako JSON
+
+    def test_unreadable_file_raises_profiling_error(self):
+        with self.assertRaises(ProfilingError):
+            _assess("")
