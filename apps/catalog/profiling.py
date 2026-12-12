@@ -69,6 +69,18 @@ def profile_csv(stream: IO[bytes]) -> CsvProfile:
     """Czyta plik CSV i zwraca liczbę wierszy oraz typ każdej kolumny.
 
     Rzuca ``ProfilingError`` z ogólnym komunikatem, gdy pliku nie da się odczytać.
+    """
+    frame = read_csv_frame(stream)
+    columns = [_profile_column(name, frame[name]) for name in frame.columns]
+    return CsvProfile(row_count=int(frame.shape[0]), columns=columns)
+
+
+def read_csv_frame(stream: IO[bytes]) -> pd.DataFrame:
+    """Czyta plik CSV do ramki, w której każda komórka jest tekstem (bez zamiany braków na NaN).
+
+    Wspólne dla profilowania i oceny jakości (IAP-96), aby oba moduły czytały plik tak samo:
+    ten sam separator (IAP-80), kodowanie i rozpoznawanie braków (``missing_mask``).
+    Rzuca ``ProfilingError`` z ogólnym komunikatem, gdy pliku nie da się odczytać.
     Komunikaty wyjątków pandas nie są przekazywane dalej, bo mogą zawierać fragmenty danych.
     """
     delimiter = _detect_delimiter(stream)
@@ -94,9 +106,7 @@ def profile_csv(stream: IO[bytes]) -> CsvProfile:
 
     if frame.shape[1] == 0:
         raise ProfilingError("Plik nie zawiera żadnej kolumny.")
-
-    columns = [_profile_column(name, frame[name]) for name in frame.columns]
-    return CsvProfile(row_count=int(frame.shape[0]), columns=columns)
+    return frame
 
 
 def _profile_column(raw_name: object, values: pd.Series) -> ColumnProfile:
@@ -113,10 +123,16 @@ def _profile_column(raw_name: object, values: pd.Series) -> ColumnProfile:
     )
 
 
+def missing_mask(values: pd.Series) -> pd.Series:
+    """Maska pustych komórek: po obcięciu spacji pusty ciąg albo zapis braku z ``MISSING_TOKENS``
+    (bez rozróżniania wielkości liter). Ta sama definicja co w regule kompletności."""
+    return values.astype(str).str.strip().str.lower().isin(MISSING_TOKENS)
+
+
 def present_values(values: pd.Series) -> pd.Series:
     """Niepuste wartości kolumny (po obcięciu spacji), bez zapisów braku z ``MISSING_TOKENS``."""
     text = values.astype(str).str.strip()
-    return text[~text.str.lower().isin(MISSING_TOKENS)]
+    return text[~missing_mask(text)]
 
 
 def infer_dtype(values: pd.Series) -> str:
