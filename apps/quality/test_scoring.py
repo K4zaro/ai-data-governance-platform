@@ -4,7 +4,12 @@ import io
 from django.test import SimpleTestCase
 
 from apps.catalog.profiling import read_csv_frame
-from apps.quality.scoring import ColumnCompleteness, completeness, round_score
+from apps.quality.scoring import (
+    ColumnCompleteness,
+    completeness,
+    round_score,
+    uniqueness,
+)
 
 
 def _frame(text: str):
@@ -68,6 +73,78 @@ class CompletenessTests(SimpleTestCase):
 
         self.assertAlmostEqual(result.score, 100 / 3)
         self.assertEqual(round_score(result.score), 33.33)
+
+
+class UniquenessTests(SimpleTestCase):
+    def test_all_unique_rows_is_100(self):
+        result = uniqueness(_frame("a,b\n1,x\n2,x\n1,y\n"))
+
+        self.assertEqual(result.score, 100.0)
+        self.assertEqual(result.duplicates, 0)
+
+    def test_distinct_keys_over_rows(self):
+        # 1, 2, 2, 3, 3, 3: 3 różne wartości / 6 wierszy (3 duplikaty).
+        result = uniqueness(_frame("id,v\n1,a\n2,b\n2,c\n3,d\n3,e\n3,f\n"), ["id"])
+
+        self.assertEqual(result.score, 50.0)
+        self.assertEqual(result.duplicates, 3)
+        self.assertEqual(result.key_columns, ["id"])
+
+    def test_default_key_is_whole_row(self):
+        # Wiersz 3 powtarza wiersz 1; wiersz 2 różni się tylko kolumną b.
+        result = uniqueness(_frame("a,b\n1,x\n1,y\n1,x\n"))
+
+        self.assertAlmostEqual(result.score, 200 / 3)
+        self.assertEqual(result.duplicates, 1)
+        self.assertEqual(result.key_columns, [])
+
+    def test_all_rows_identical(self):
+        result = uniqueness(_frame("a,b\n1,x\n1,x\n1,x\n1,x\n1,x\n"))
+
+        self.assertEqual(result.score, 20.0)
+        self.assertEqual(result.duplicates, 4)
+
+    def test_multi_column_key(self):
+        text = "imie,miasto,wiek\nJan,Kraków,30\nJan,Kraków,31\nJan,Gdańsk,30\n"
+
+        result = uniqueness(_frame(text), ["imie", "miasto"])
+
+        self.assertAlmostEqual(result.score, 200 / 3)
+        self.assertEqual(result.duplicates, 1)
+
+    def test_whitespace_is_ignored_but_case_is_not(self):
+        result = uniqueness(_frame("id,v\nJan,1\n  Jan  ,2\njan,3\n"), ["id"])
+
+        self.assertEqual(result.duplicates, 1)  # „  Jan  ” = „Jan”, „jan” to inna wartość
+
+    def test_missing_tokens_are_one_value(self):
+        result = uniqueness(_frame("id,v\n,1\nNULL,2\nn/a,3\nNone,4\n5,5\n"), ["id"])
+
+        self.assertEqual(result.duplicates, 3)
+        self.assertEqual(result.score, 40.0)
+
+    def test_missing_key_column_is_not_assessed(self):
+        result = uniqueness(_frame("a,b\n1,x\n1,x\n"), ["a", "brak", "inna"])
+
+        self.assertIsNone(result.score)
+        self.assertEqual(result.missing_key_columns, ["brak", "inna"])
+
+    def test_key_matches_cleaned_column_names(self):
+        result = uniqueness(_frame(" id ,v\n1,a\n1,b\n"), ["id"])
+
+        self.assertEqual(result.score, 50.0)
+
+    def test_repeated_key_column_counts_once(self):
+        result = uniqueness(_frame("id,v\n1,a\n1,b\n2,c\n2,d\n"), ["id", "id"])
+
+        self.assertEqual(result.key_columns, ["id"])
+        self.assertEqual(result.score, 50.0)
+
+    def test_file_without_rows_is_not_assessed(self):
+        result = uniqueness(_frame("a,b\n"))
+
+        self.assertIsNone(result.score)
+        self.assertEqual(result.duplicates, 0)
 
 
 class RoundScoreTests(SimpleTestCase):

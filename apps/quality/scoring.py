@@ -60,3 +60,47 @@ def completeness(frame: pd.DataFrame) -> CompletenessResult:
         )
     cells = rows * len(frame.columns)
     return CompletenessResult(score=_percent(cells - total_missing, cells), columns=columns)
+
+
+@dataclass(frozen=True)
+class UniquenessResult:
+    score: float | None  # None = nieoceniona (brak kolumny klucza albo plik bez wierszy)
+    duplicates: int  # wiersze powtarzające klucz wcześniejszego wiersza
+    key_columns: list[str] = field(default_factory=list)  # pusta lista = cały wiersz
+    missing_key_columns: list[str] = field(default_factory=list)  # kolumny klucza spoza wersji
+
+
+def uniqueness(frame: pd.DataFrame, key_columns=()) -> UniquenessResult:
+    """Unikalność = liczba różnych wartości klucza / liczba wierszy × 100%.
+
+    Odczyt: jaki odsetek wierszy zostałby po usunięciu duplikatów (pierwsze wystąpienie
+    każdej wartości to oryginał, każde kolejne to duplikat). Pusty ``key_columns`` oznacza,
+    że kluczem jest cały wiersz.
+
+    Przed porównaniem wartości są obcinane ze spacji, a wszystkie zapisy braku (``missing_mask``)
+    traktowane jako ta sama wartość. Wielkość liter ma znaczenie („Jan” ≠ „jan”).
+    GDY którejś kolumny klucza nie ma w wersji, unikalność pozostaje nieoceniona.
+    """
+    columns = {clean_column_name(name): name for name in frame.columns}
+    key = list(dict.fromkeys(key_columns))  # bez powtórzeń, kolejność zachowana
+    missing = [name for name in key if name not in columns]
+    if missing:
+        return UniquenessResult(
+            score=None, duplicates=0, key_columns=key, missing_key_columns=missing
+        )
+
+    selected = key or list(columns)
+    values = pd.DataFrame(
+        {name: _comparable(frame[columns[name]]) for name in selected}, index=frame.index
+    )
+    duplicates = int(values.duplicated().sum())
+    rows = len(values)
+    return UniquenessResult(
+        score=_percent(rows - duplicates, rows), duplicates=duplicates, key_columns=key
+    )
+
+
+def _comparable(values: pd.Series) -> pd.Series:
+    """Wartości do porównania: bez spacji na brzegach, każdy zapis braku jako ``None``."""
+    text = values.astype(str).str.strip()
+    return text.where(~missing_mask(text), None)
