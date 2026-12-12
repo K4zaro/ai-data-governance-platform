@@ -21,6 +21,7 @@ class AuditAction(models.TextChoices):
     QUALITY_RULE_DELETED = "QUALITY_RULE_DELETED", "Usunięcie reguły jakości"
     QUALITY_SETTINGS_CHANGED = "QUALITY_SETTINGS_CHANGED", "Zmiana progów i wag jakości"
     QUALITY_ASSESSMENT_REQUESTED = "QUALITY_ASSESSMENT_REQUESTED", "Zlecenie oceny jakości"
+    EVALUATION_SETTINGS_CHANGED = "EVALUATION_SETTINGS_CHANGED", "Zmiana ustawień oceny zbioru"
 
 
 class AuditLogQuerySet(models.QuerySet):

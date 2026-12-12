@@ -22,6 +22,11 @@ urlpatterns = [
         name="column_classification",
     ),
     path("zbiory/<uuid:pk>/aktywuj/", views.dataset_activate, name="dataset_activate"),
+    path(
+        "zbiory/<uuid:pk>/ustawienia-oceny/",
+        views.dataset_evaluation_settings,
+        name="dataset_evaluation_settings",
+    ),
     path("zbiory/<uuid:pk>/wersje/", views.dataset_versions, name="dataset_versions"),
     path(
         "zbiory/<uuid:pk>/wersje/nowa/",

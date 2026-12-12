@@ -16,11 +16,28 @@ class Dataset(models.Model):
     description = models.TextField(blank=True)
     tags = models.JSONField(default=list, blank=True)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.DRAFT)
-    refresh_sla_days = models.PositiveIntegerField(null=True, blank=True)
+    refresh_sla_days = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(3650)],
+        help_text="SLA odświeżania w dniach; NULL = aktualność nieoceniona",
+    )
+    key_columns = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Kolumny klucza do oceny unikalności; pusta lista = cały wiersz",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         db_table = "datasets"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(refresh_sla_days__isnull=True)
+                | models.Q(refresh_sla_days__gte=1, refresh_sla_days__lte=3650),
+                name="dataset_refresh_sla_days_1_3650",
+            ),
+        ]
 
     def __str__(self):
         return self.name
