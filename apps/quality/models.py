@@ -1,4 +1,7 @@
+import math
+
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
@@ -134,6 +137,25 @@ class QualitySettings(models.Model):
 
     objects = models.Manager.from_queryset(QualitySettingsQuerySet)()
 
+    def clean(self):
+        super().clean()
+        self._validate_weights()
+
+    def _validate_weights(self):
+        weights = self.weights
+        if not isinstance(weights, dict) or set(weights) != set(default_weights()):
+            raise ValidationError({"weights": "Podaj wagę dla każdego z pięciu wymiarów."})
+        if any(
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value < 0
+            for value in weights.values()
+        ):
+            raise ValidationError({"weights": "Wagi muszą być skończonymi liczbami nieujemnymi."})
+        if not any(value > 0 for value in weights.values()):
+            raise ValidationError({"weights": "Co najmniej jedna waga musi być dodatnia."})
+
     class Meta:
         db_table = "quality_settings"
         verbose_name_plural = "quality settings"
@@ -159,6 +181,7 @@ class QualitySettings(models.Model):
         return obj
 
     def save(self, *args, **kwargs):
+        self._validate_weights()
         self.pk = self.SINGLETON_ID
         super().save(*args, **kwargs)
 

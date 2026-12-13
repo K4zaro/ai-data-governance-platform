@@ -395,6 +395,23 @@ class AuditLogServiceTests(TestCase):
 
         self.assertEqual(AuditLog.objects.count(), 0)
 
+    def test_uuid_identifier_with_pesel_digits_is_allowed_but_pesel_is_rejected(self):
+        dataset_id = "00000000-0000-4000-8000-a44051401359"
+        entry = log_audit_event(
+            action=AuditAction.DATASET_REGISTERED,
+            object_type="dataset",
+            object_id=dataset_id,
+            after={"dataset_id": dataset_id},
+        )
+        self.assertEqual(entry.after["dataset_id"], dataset_id)
+
+        with self.assertRaises(AuditLogPIIError):
+            log_audit_event(
+                action=AuditAction.DATASET_REGISTERED,
+                object_type="dataset",
+                after={"dataset_id": "44051401359"},
+            )
+
     def test_invalid_required_parameters_raise_value_error(self):
         with self.assertRaises(ValueError):
             log_audit_event(action="", object_type="Dataset")

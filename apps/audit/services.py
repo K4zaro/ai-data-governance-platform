@@ -95,6 +95,13 @@ def _validate_no_pii_payload(payload: Any, field_name: str, path: str = "") -> N
             raise AuditLogPIIError(
                 f"Pole '{field_name}'{location} zawiera wartość przypominającą numer IBAN (PII)."
             )
+        if path.rsplit(".", 1)[-1].endswith("_id"):
+            try:
+                is_uuid = str(UUID(payload)) == payload.lower()
+            except ValueError:
+                is_uuid = False
+            if is_uuid:
+                return
         for match in _PESEL_CANDIDATE_RE.finditer(payload):
             if _is_valid_pesel(match.group(1)):
                 raise AuditLogPIIError(
