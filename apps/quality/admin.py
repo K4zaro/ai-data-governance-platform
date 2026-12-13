@@ -1,5 +1,6 @@
 from django import forms
 from django.contrib import admin
+from django.db import transaction
 
 from apps.accounts.permissions import has_user_admin_access
 from apps.audit.models import AuditAction
@@ -28,17 +29,17 @@ class QualitySettingsForm(forms.ModelForm):
 
     def clean(self):
         cleaned = super().clean()
-        weights = [cleaned.get(f"weight_{dimension}") for dimension in default_weights()]
-        if all(weight is not None for weight in weights) and not any(weights):
-            raise forms.ValidationError("Co najmniej jedna waga musi być dodatnia.")
-        return cleaned
-
-    def save(self, commit=True):
-        self.instance.weights = {
-            dimension: self.cleaned_data[f"weight_{dimension}"]
-            for dimension in default_weights()
+        if not all(f"weight_{dimension}" in cleaned for dimension in default_weights()):
+            return cleaned
+        weights = {
+            dimension: cleaned[f"weight_{dimension}"] for dimension in default_weights()
         }
-        return super().save(commit=commit)
+        try:
+            QualitySettings(weights=weights).clean()
+        except forms.ValidationError as exc:
+            raise forms.ValidationError(exc.messages) from exc
+        self.instance.weights = weights
+        return cleaned
 
 
 @admin.register(QualitySettings)
@@ -71,15 +72,16 @@ class QualitySettingsAdmin(admin.ModelAdmin):
         return False
 
     def save_model(self, request, obj, form, change):
-        before = settings_audit_state(QualitySettings.objects.get(pk=obj.pk))
-        super().save_model(request, obj, form, change)
-        after = settings_audit_state(obj)
-        if before != after:
-            log_audit_event(
-                action=AuditAction.QUALITY_SETTINGS_CHANGED,
-                object_type="quality_settings",
-                object_id=obj.pk,
-                request=request,
-                before=before,
-                after=after,
-            )
+        with transaction.atomic():
+            before = settings_audit_state(QualitySettings.objects.select_for_update().get(pk=obj.pk))
+            super().save_model(request, obj, form, change)
+            after = settings_audit_state(obj)
+            if before != after:
+                log_audit_event(
+                    action=AuditAction.QUALITY_SETTINGS_CHANGED,
+                    object_type="quality_settings",
+                    object_id=obj.pk,
+                    request=request,
+                    before=before,
+                    after=after,
+                )

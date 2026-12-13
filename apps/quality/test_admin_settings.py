@@ -9,6 +9,7 @@ from django.urls import reverse
 from apps.accounts.roles import Role
 from apps.audit.models import AuditAction, AuditLog
 
+from .admin import QualitySettingsForm
 from .models import QualitySettings, default_weights
 
 
@@ -67,12 +68,21 @@ class QualitySettingsAdminTests(TestCase):
         self.assertEqual(QualitySettings.load().weights["timeliness"], 0.0)
         self.assertEqual(QualitySettings.load().weights["accuracy"], 1.0)
 
+    def test_form_validates_new_weights_before_save(self):
+        form = QualitySettingsForm(
+            self.payload(weight_accuracy="3"), instance=QualitySettings.load()
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.instance.weights["accuracy"], 3.0)
+        self.assertEqual(QualitySettings.load().weights["accuracy"], 1)
+
     def test_invalid_weights_and_thresholds_do_not_change_settings(self):
         self.client.force_login(self.admin)
         invalid = (
             {"weight_accuracy": "-1"},
             {f"weight_{name}": "0" for name in default_weights()},
             {"weight_accuracy": "invalid"},
+            {"weight_accuracy": "inf"},
             {"dimension_threshold": "101"},
             {"dqs_threshold": "-1"},
         )
