@@ -289,3 +289,170 @@ class RuleDeleteViewTests(RulesTestBase):
         self.client.post(self.url)
 
         self.assertFalse(QualityRule.objects.filter(pk=self.rule.pk).exists())
+
+
+class RuleAddViewTests(RulesTestBase):
+    def url(self, kind):
+        return reverse("quality:rule_add", args=[self.dataset.pk, kind])
+
+    def post(self, kind, data, user=None):
+        self.client.force_login(user or self.steward)
+        return self.client.post(self.url(kind), data)
+
+    def test_range_rule(self):
+        response = self.post("zakres", {"column": "wiek", "min_value": "0", "max_value": "120,5"})
+
+        self.assertRedirects(response, reverse("quality:dataset_rules", args=[self.dataset.pk]))
+        rule = QualityRule.objects.get()
+        self.assertEqual(
+            (rule.kind, rule.dimension, rule.columns, rule.params),
+            ("RANGE", "ACCURACY", ["wiek"], {"min": 0, "max": 120.5}),
+        )
+        self.assertEqual(rule.created_by, self.steward)
+
+    def test_range_rule_with_one_bound(self):
+        self.post("zakres", {"column": "wiek", "min_value": "18"})
+
+        self.assertEqual(QualityRule.objects.get().params, {"min": 18, "max": None})
+
+    def test_regex_rule(self):
+        self.post("format", {"column": "kraj", "pattern": "^[A-Z]{2}$"})
+
+        rule = QualityRule.objects.get()
+        self.assertEqual((rule.kind, rule.params), ("REGEX", {"pattern": "^[A-Z]{2}$"}))
+
+    def test_allowed_values_rule(self):
+        self.post("slownik", {"column": "kraj", "values": " PL \n\nDE\nCZ\n", "ignore_case": "on"})
+
+        rule = QualityRule.objects.get()
+        self.assertEqual(rule.kind, "ALLOWED_VALUES")
+        self.assertEqual(rule.params, {"values": ["PL", "DE", "CZ"], "ignore_case": True})
+
+    def test_allowed_values_case_sensitive_by_default(self):
+        self.post("slownik", {"column": "kraj", "values": "PL\npl"})
+
+        self.assertEqual(
+            QualityRule.objects.get().params, {"values": ["PL", "pl"], "ignore_case": False}
+        )
+
+    def test_admin_can_add(self):
+        self.post("format", {"column": "kraj", "pattern": "x"}, user=self.admin)
+
+        self.assertEqual(QualityRule.objects.get().created_by, self.admin)
+
+    def test_creation_is_logged(self):
+        self.post("zakres", {"column": "wiek", "max_value": "99"})
+
+        rule = QualityRule.objects.get()
+        log = self.rule_logs(AuditAction.QUALITY_RULE_CREATED).get(object_id=str(rule.pk))
+        self.assertEqual(log.after["kind"], "RANGE")
+        self.assertEqual(log.after["column_ids"], [self.columns["wiek"].pk])
+
+    def test_invalid_params_show_polish_messages(self):
+        cases = [
+            ("zakres", {"column": "wiek", "min_value": "10", "max_value": "5"},
+             "Minimum nie może być większe od maksimum."),
+            ("zakres", {"column": "wiek"}, "Podaj minimum, maksimum albo obie granice."),
+            ("zakres", {"column": "wiek", "min_value": "abc"}, "Minimum musi być liczbą."),
+            ("zakres", {"column": "kraj", "min_value": "1"},
+             "Kolumny kraj nie ma w najnowszej przetworzonej wersji zbioru."),
+            ("format", {"column": "kraj", "pattern": "[A-Z"},
+             "Wzorzec nie jest poprawnym wyrażeniem regularnym (znak 1)."),
+            ("format", {"column": "kraj", "pattern": "   "}, "Podaj wzorzec."),
+            ("format", {"column": "kraj", "pattern": "a" * 201},
+             "Wzorzec może mieć najwyżej 200 znaków."),
+            ("slownik", {"column": "kraj", "values": " \n \n"},
+             "Podaj co najmniej jedną dozwoloną wartość."),
+            ("slownik", {"column": "kraj", "values": "PL\nDE\nPL"}, "Wartości powtarzają się: PL."),
+            ("slownik", {"column": "kraj", "values": "PL\npl", "ignore_case": "on"},
+             "Wartości powtarzają się: pl."),
+            ("slownik", {"column": "kraj", "values": "\n".join(str(i) for i in range(101))},
+             "Podaj najwyżej 100 wartości."),
+            ("slownik", {"column": "usunieta", "values": "PL"},
+             "Kolumny usunieta nie ma w najnowszej przetworzonej wersji zbioru."),
+            ("format", {"pattern": "x"}, "Wybierz kolumnę."),
+        ]
+        self.client.force_login(self.steward)
+        for kind, data, message in cases:
+            with self.subTest(message=message):
+                response = self.client.post(self.url(kind), data)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, message)
+        self.assertFalse(QualityRule.objects.exists())
+        self.assertFalse(self.rule_logs(AuditAction.QUALITY_RULE_CREATED).exists())
+
+    def test_range_offers_only_numeric_columns(self):
+        self.client.force_login(self.steward)
+
+        response = self.client.get(self.url("zakres"))
+
+        self.assertContains(response, 'value="wiek"')
+        self.assertNotContains(response, 'value="kraj"')
+
+    def test_columns_come_from_latest_processed_version(self):
+        newer_failed = DatasetVersion.objects.create(
+            dataset=self.dataset, version_no=2, file_path="y.csv", uploaded_by=self.owner,
+            processing_status=Status.FAILED,
+        )
+        DatasetColumn.objects.create(version=newer_failed, name="z_nieudanej", dtype="string")
+        self.client.force_login(self.steward)
+
+        response = self.client.get(self.url("format"))
+
+        self.assertContains(response, 'value="kraj"')
+        self.assertNotContains(response, "z_nieudanej")
+        self.assertContains(response, "wersji 1")
+
+    def test_without_processed_version_there_is_no_form(self):
+        self.version.processing_status = Status.RUNNING
+        self.version.save(update_fields=["processing_status"])
+        self.client.force_login(self.steward)
+
+        response = self.client.post(self.url("format"), {"column": "kraj", "pattern": "x"})
+
+        self.assertContains(response, "nie ma jeszcze przetworzonej wersji")
+        self.assertNotContains(response, "<form method=\"post\" class=\"col-lg-8\"")
+        self.assertFalse(QualityRule.objects.exists())
+
+    def test_others_get_403_with_access_denied_log(self):
+        for user in (self.other_steward, self.owner, self.engineer):
+            for method in ("get", "post"):
+                with self.subTest(user=user.username, method=method):
+                    self.client.force_login(user)
+                    before = AuditLog.objects.filter(action=AuditAction.ACCESS_DENIED).count()
+
+                    response = getattr(self.client, method)(
+                        self.url("format"), {"column": "kraj", "pattern": "x"}
+                    )
+
+                    self.assertEqual(response.status_code, 403)
+                    self.assertEqual(
+                        AuditLog.objects.filter(action=AuditAction.ACCESS_DENIED).count(),
+                        before + 1,
+                    )
+        self.assertFalse(QualityRule.objects.exists())
+
+    def test_archived_dataset_redirects_with_message(self):
+        self.dataset.status = Dataset.Status.ARCHIVED
+        self.dataset.save(update_fields=["status"])
+
+        response = self.post("format", {"column": "kraj", "pattern": "x"})
+
+        self.assertRedirects(response, reverse("quality:dataset_rules", args=[self.dataset.pk]))
+        self.assertFalse(QualityRule.objects.exists())
+
+    def test_unknown_kind_returns_404(self):
+        self.client.force_login(self.steward)
+
+        self.assertEqual(self.client.get(self.url("nieznany")).status_code, 404)
+
+    def test_rules_list_shows_add_buttons_only_to_managers(self):
+        list_url = reverse("quality:dataset_rules", args=[self.dataset.pk])
+        for user, visible in [(self.steward, True), (self.engineer, False)]:
+            with self.subTest(user=user.username):
+                self.client.force_login(user)
+
+                response = self.client.get(list_url)
+
+                self.assertEqual(self.url("slownik") in response.content.decode(), visible)
