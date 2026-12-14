@@ -456,3 +456,96 @@ class RuleAddViewTests(RulesTestBase):
                 response = self.client.get(list_url)
 
                 self.assertEqual(self.url("slownik") in response.content.decode(), visible)
+
+
+class CrossColumnRuleTests(RulesTestBase):
+    def setUp(self):
+        super().setUp()
+        DatasetColumn.objects.create(version=self.version, name="dochod", dtype="float")
+        self.url = reverse("quality:rule_add", args=[self.dataset.pk, "relacja"])
+        self.client.force_login(self.steward)
+
+    def test_cross_column_rule(self):
+        response = self.client.post(
+            self.url,
+            {"column": "data_do", "operator": ">=", "right_column": "data_od", "compare_as": "date"},
+        )
+
+        self.assertRedirects(response, reverse("quality:dataset_rules", args=[self.dataset.pk]))
+        rule = QualityRule.objects.get()
+        self.assertEqual(
+            (rule.kind, rule.dimension, rule.columns, rule.params),
+            (
+                "CROSS_COLUMN",
+                "CONSISTENCY",
+                ["data_do", "data_od"],
+                {"operator": ">=", "compare_as": "date"},
+            ),
+        )
+
+    def test_every_operator_and_text_comparison(self):
+        for operator in ("<", "<=", "=", "!=", ">=", ">"):
+            with self.subTest(operator=operator):
+                self.client.post(
+                    self.url,
+                    {"column": "kraj", "operator": operator, "right_column": "wiek",
+                     "compare_as": "text"},
+                )
+        self.assertEqual(
+            sorted(QualityRule.objects.values_list("params__operator", flat=True)),
+            sorted(["<", "<=", "=", "!=", ">=", ">"]),
+        )
+
+    def test_number_comparison(self):
+        self.client.post(
+            self.url,
+            {"column": "dochod", "operator": ">", "right_column": "wiek", "compare_as": "number"},
+        )
+
+        self.assertEqual(QualityRule.objects.get().columns, ["dochod", "wiek"])
+
+    def test_invalid_params_show_polish_messages(self):
+        cases = [
+            ({"column": "wiek", "operator": "<", "right_column": "wiek", "compare_as": "number"},
+             "Wybierz dwie różne kolumny."),
+            ({"column": "kraj", "operator": "<", "right_column": "wiek", "compare_as": "number"},
+             "Kolumna kraj nie jest liczbowa."),
+            ({"column": "kraj", "operator": "<", "right_column": "wiek", "compare_as": "date"},
+             "Kolumny kraj, wiek nie zawierają dat."),
+            ({"column": "wiek", "operator": "~", "right_column": "dochod", "compare_as": "number"},
+             "Wybierz warunek z listy."),
+            ({"column": "wiek", "operator": "<", "right_column": "dochod", "compare_as": "regex"},
+             "Wybierz sposób porównania z listy."),
+            ({"column": "wiek", "operator": "<", "right_column": "usunieta", "compare_as": "number"},
+             "Kolumny usunieta nie ma w najnowszej przetworzonej wersji zbioru."),
+            ({"column": "wiek", "operator": "<", "compare_as": "number"}, "Wybierz kolumnę."),
+        ]
+        for data, message in cases:
+            with self.subTest(message=message):
+                response = self.client.post(self.url, data)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, message)
+        self.assertFalse(QualityRule.objects.exists())
+
+    def test_version_with_single_column_has_no_form(self):
+        version = DatasetVersion.objects.create(
+            dataset=self.dataset, version_no=2, file_path="y.csv", uploaded_by=self.owner,
+            processing_status=Status.DONE,
+        )
+        DatasetColumn.objects.create(version=version, name="jedyna", dtype="string")
+
+        response = self.client.get(self.url)
+
+        self.assertContains(response, "nie ma kolumn, dla których można dodać taką regułę")
+
+    def test_rule_is_listed_with_description(self):
+        self.client.post(
+            self.url,
+            {"column": "data_do", "operator": ">=", "right_column": "data_od", "compare_as": "date"},
+        )
+
+        response = self.client.get(reverse("quality:dataset_rules", args=[self.dataset.pk]))
+
+        self.assertContains(response, "data_do ≥ data_od jako daty")
+        self.assertContains(response, "Spójność")
