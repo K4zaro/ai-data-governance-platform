@@ -13,11 +13,14 @@ zaokrąglenie do ``SCORE_DECIMALS`` miejsc następuje dopiero przy składaniu wy
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import IO
 
 import pandas as pd
+from django.utils import timezone
 
 from apps.catalog.profiling import clean_column_name, missing_mask, read_csv_frame
+from apps.quality.models import default_weights
 
 SCORE_DECIMALS = 2
 
@@ -107,6 +110,56 @@ def _comparable(values: pd.Series) -> pd.Series:
     return text.where(~missing_mask(text), None)
 
 
+@dataclass(frozen=True)
+class TimelinessResult:
+    score: float | None  # None = nieoceniona (brak SLA)
+    age_days: float  # wiek danych w dniach, z częścią ułamkową (36 h = 1.5)
+    sla_days: int | None
+
+
+def timeliness(uploaded_at: datetime, sla_days: int | None, now: datetime) -> TimelinessResult:
+    """Aktualność: 100% gdy wiek ≤ SLA, 0% gdy wiek ≥ 2 × SLA, liniowo pomiędzy.
+
+    Wiek danych = czas od wgrania wersji (``DatasetVersion.uploaded_at``) do chwili oceny,
+    w dniach z częścią ułamkową, żeby wynik spadał płynnie (przy SLA = 1 dzień pełne doby
+    przeskakiwałyby ze 100% od razu na 0%). Data wgrania późniejsza niż chwila oceny
+    (rozjechane zegary) liczy się jak wiek 0. Brak SLA albo SLA ≤ 0 (``refresh_sla_days``
+    dopuszcza 0 do czasu walidacji z IAP-88): aktualność nieoceniona.
+    """
+    age_days = max((now - uploaded_at) / timedelta(days=1), 0.0)
+    if sla_days is None or sla_days <= 0:
+        return TimelinessResult(score=None, age_days=age_days, sla_days=sla_days)
+    if age_days <= sla_days:
+        score = 100.0
+    elif age_days >= 2 * sla_days:
+        score = 0.0
+    else:
+        score = (2 * sla_days - age_days) / sla_days * 100
+    return TimelinessResult(score=score, age_days=age_days, sla_days=sla_days)
+
+
+def dqs(scores: dict[str, float | None], weights: dict[str, float] | None = None) -> float | None:
+    """DQS = Σ (w × W) / Σ w, gdzie sumy obejmują tylko wymiary ocenione.
+
+    ``scores``: wyniki wymiarów (klucze jak w ``default_weights()``), ``None`` = nieoceniony.
+    Należy podawać wyniki dokładne, nie zaokrąglone. ``weights``: ``QualitySettings.weights``;
+    ``None`` = wagi domyślne (równe). Wymiar bez wagi albo z wagą ≤ 0 nie wchodzi do DQS,
+    choć sam pozostaje oceniony. Gdy żaden oceniony wymiar nie ma dodatniej wagi
+    (w tym gdy nic nie oceniono), DQS jest nieoceniony (``None``), a nie 0%.
+    """
+    weights = default_weights() if weights is None else weights
+    weighted_sum = 0.0
+    weight_sum = 0.0
+    for dimension in default_weights():
+        score = scores.get(dimension)
+        weight = weights.get(dimension, 0)
+        if score is None or weight <= 0:
+            continue
+        weighted_sum += weight * score
+        weight_sum += weight
+    return None if weight_sum == 0 else weighted_sum / weight_sum
+
+
 WARNING_KEY_COLUMNS_MISSING = "KEY_COLUMNS_MISSING"
 
 
@@ -114,8 +167,8 @@ WARNING_KEY_COLUMNS_MISSING = "KEY_COLUMNS_MISSING"
 class AssessmentResult:
     """Wynik oceny wersji: pola jak w ``QualityAssessment``, wyniki zaokrąglone do zapisu.
 
-    ``None`` = wymiar nieoceniony. Poprawność i spójność liczy IAP-90, aktualność i DQS IAP-97;
-    do tego czasu pozostają ``None``.
+    ``None`` = wymiar nieoceniony. Poprawność i spójność liczy IAP-90; do tego czasu pozostają
+    ``None`` i nie wchodzą do DQS.
     """
 
     completeness: float | None = None
@@ -139,18 +192,52 @@ class AssessmentResult:
         }
 
 
-def assess_csv(stream: IO[bytes], *, key_columns=()) -> AssessmentResult:
-    """Główna funkcja oceny: czyta plik wersji i liczy wymiary jakości.
+def assess_csv(
+    stream: IO[bytes],
+    *,
+    key_columns=(),
+    uploaded_at: datetime | None = None,
+    sla_days: int | None = None,
+    weights: dict[str, float] | None = None,
+    now: datetime | None = None,
+) -> AssessmentResult:
+    """Główna funkcja oceny: czyta plik wersji i liczy wymiary jakości oraz DQS.
 
-    ``key_columns`` to klucz unikalności zbioru (``Dataset.key_columns``, IAP-88); pusty = cały
-    wiersz. Plik jest czytany tak samo jak przy profilowaniu (``read_csv_frame``), więc gdy nie
-    da się go odczytać, rzuca ``ProfilingError`` z komunikatem bez wartości z pliku.
+    Parametry pobiera z bazy wywołujący (zadanie w tle, IAP-87):
+
+    - ``key_columns``: klucz unikalności (``Dataset.key_columns``, IAP-88); pusty = cały wiersz,
+    - ``uploaded_at``: data wgrania wersji (``DatasetVersion.uploaded_at``),
+    - ``sla_days``: SLA odświeżania (``Dataset.refresh_sla_days``); brak = aktualność
+      nieoceniona,
+    - ``weights``: wagi wymiarów (``QualitySettings.weights``); brak = wagi domyślne (równe),
+    - ``now``: chwila oceny; domyślnie teraz.
+
+    Plik jest czytany tak samo jak przy profilowaniu (``read_csv_frame``), więc gdy nie da się
+    go odczytać, rzuca ``ProfilingError`` z komunikatem bez wartości z pliku.
     """
-    return assess_frame(read_csv_frame(stream), key_columns=key_columns)
+    return assess_frame(
+        read_csv_frame(stream),
+        key_columns=key_columns,
+        uploaded_at=uploaded_at,
+        sla_days=sla_days,
+        weights=weights,
+        now=now,
+    )
 
 
-def assess_frame(frame: pd.DataFrame, *, key_columns=()) -> AssessmentResult:
-    """Liczy wymiary dla odczytanej ramki i składa wynik do zapisu.
+def assess_frame(
+    frame: pd.DataFrame,
+    *,
+    key_columns=(),
+    uploaded_at: datetime | None = None,
+    sla_days: int | None = None,
+    weights: dict[str, float] | None = None,
+    now: datetime | None = None,
+) -> AssessmentResult:
+    """Liczy wymiary dla odczytanej ramki i składa wynik do zapisu (parametry jak ``assess_csv``).
+
+    DQS jest liczony z wyników dokładnych; zaokrąglane są dopiero zapisywane liczby.
+    Bez ``uploaded_at`` aktualność pozostaje nieoceniona.
 
     ``column_details`` (JSON, bez wartości z pliku)::
 
@@ -158,11 +245,18 @@ def assess_frame(frame: pd.DataFrame, *, key_columns=()) -> AssessmentResult:
             "row_count": 4,
             "columns": {"email": {"completeness": 75.0, "missing": 1}, ...},
             "uniqueness": {"key_columns": [], "duplicates": 1},
+            "timeliness": {"sla_days": 7, "age_days": 9.5},
             "warnings": [{"code": "KEY_COLUMNS_MISSING", "columns": ["id"], "message": "..."}],
         }
     """
     completeness_result = completeness(frame)
     uniqueness_result = uniqueness(frame, key_columns)
+    timeliness_result = (
+        None
+        if uploaded_at is None
+        else timeliness(uploaded_at, sla_days, timezone.now() if now is None else now)
+    )
+    timeliness_score = None if timeliness_result is None else timeliness_result.score
 
     warnings = []
     if uniqueness_result.missing_key_columns:
@@ -185,10 +279,23 @@ def assess_frame(frame: pd.DataFrame, *, key_columns=()) -> AssessmentResult:
             "key_columns": uniqueness_result.key_columns,
             "duplicates": uniqueness_result.duplicates,
         },
+        "timeliness": {
+            "sla_days": sla_days,
+            "age_days": None
+            if timeliness_result is None
+            else round_score(timeliness_result.age_days),
+        },
         "warnings": warnings,
+    }
+    scores = {
+        "completeness": completeness_result.score,
+        "uniqueness": uniqueness_result.score,
+        "timeliness": timeliness_score,
     }
     return AssessmentResult(
         completeness=round_score(completeness_result.score),
         uniqueness=round_score(uniqueness_result.score),
+        timeliness=round_score(timeliness_score),
+        dqs=round_score(dqs(scores, weights)),
         column_details=column_details,
     )
