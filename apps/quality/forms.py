@@ -11,7 +11,7 @@ from decimal import Decimal
 
 from django import forms
 
-from apps.catalog.profiling import DTYPE_FLOAT, DTYPE_INTEGER, DTYPE_LABELS
+from apps.catalog.profiling import DTYPE_DATETIME, DTYPE_FLOAT, DTYPE_INTEGER, DTYPE_LABELS
 
 from .models import QualityRule
 
@@ -51,6 +51,7 @@ class RuleForm(forms.Form):
 
     def __init__(self, *args, columns: list[tuple[str, str]], **kwargs):
         super().__init__(*args, **kwargs)
+        self.dtypes = dict(columns)
         self.fields["column"].choices = self.column_choices(columns)
 
     def column_choices(self, columns):
@@ -204,8 +205,99 @@ class AllowedValuesRuleForm(RuleForm):
         }
 
 
+OPERATOR_CHOICES = [
+    ("<", "< mniejsza niż"),
+    ("<=", "≤ mniejsza lub równa"),
+    ("=", "= równa"),
+    ("!=", "≠ różna od"),
+    (">=", "≥ większa lub równa"),
+    (">", "> większa niż"),
+]
+
+COMPARE_AS_CHOICES = [
+    ("number", "jako liczby"),
+    ("date", "jako daty"),
+    ("text", "jako tekst"),
+]
+
+# Typy kolumn dopuszczalne dla sposobu porównania (tekst: każda kolumna).
+COMPARE_AS_DTYPES = {
+    "number": (NUMERIC_DTYPES, ("nie jest liczbowa", "nie są liczbowe")),
+    "date": (frozenset({DTYPE_DATETIME}), ("nie zawiera dat", "nie zawierają dat")),
+}
+
+
+class CrossColumnRuleForm(RuleForm):
+    """Relacja między kolumnami (spójność): lewa kolumna, operator, prawa kolumna.
+
+    Np. data_do ≥ data_od jako daty. Kolumny muszą być różne, a ich typ musi pasować
+    do sposobu porównania (liczby: kolumny liczbowe, daty: kolumny z datami).
+    """
+
+    kind = QualityRule.Kind.CROSS_COLUMN
+
+    operator = forms.ChoiceField(
+        label="Warunek",
+        choices=OPERATOR_CHOICES,
+        error_messages={"required": "Wybierz warunek.", "invalid_choice": "Wybierz warunek z listy."},
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    right_column = _column_field("Druga kolumna")
+    compare_as = forms.ChoiceField(
+        label="Porównaj",
+        choices=COMPARE_AS_CHOICES,
+        help_text="Liczby i daty porównuje się według wartości, tekst znak po znaku.",
+        error_messages={
+            "required": "Wybierz sposób porównania.",
+            "invalid_choice": "Wybierz sposób porównania z listy.",
+        },
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+
+    field_order = ["column", "operator", "right_column", "compare_as"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["column"].label = "Pierwsza kolumna"
+        self.fields["right_column"].choices = self.fields["column"].choices
+
+    @property
+    def has_columns(self) -> bool:
+        return len(self.fields["column"].choices) > 2  # potrzebne dwie różne kolumny
+
+    def clean(self):
+        cleaned = super().clean()
+        left, right = cleaned.get("column"), cleaned.get("right_column")
+        if not left or not right:
+            return cleaned
+        if left == right:
+            raise forms.ValidationError("Wybierz dwie różne kolumny.")
+        compare_as = cleaned.get("compare_as")
+        if compare_as in COMPARE_AS_DTYPES:
+            dtypes, (singular, plural) = COMPARE_AS_DTYPES[compare_as]
+            wrong = [name for name in (left, right) if self.dtypes.get(name) not in dtypes]
+            if wrong:
+                subject = f"Kolumna {wrong[0]} {singular}" if len(wrong) == 1 else (
+                    f"Kolumny {', '.join(wrong)} {plural}"
+                )
+                raise forms.ValidationError(
+                    f"{subject}. Wybierz inny sposób porównania albo inne kolumny."
+                )
+        return cleaned
+
+    def rule_columns(self) -> list[str]:
+        return [self.cleaned_data["column"], self.cleaned_data["right_column"]]
+
+    def rule_params(self) -> dict:
+        return {
+            "operator": self.cleaned_data["operator"],
+            "compare_as": self.cleaned_data["compare_as"],
+        }
+
+
 RULE_FORMS = {
     "zakres": RangeRuleForm,
     "format": RegexRuleForm,
     "slownik": AllowedValuesRuleForm,
+    "relacja": CrossColumnRuleForm,
 }
