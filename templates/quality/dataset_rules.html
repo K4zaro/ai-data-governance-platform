@@ -15,8 +15,16 @@
 <h1 class="h3 mb-1">{% trans "Reguły jakości" %}</h1>
 <p class="text-body-secondary mb-4">{% trans "Reguły zakresu, formatu i słownika wpływają na poprawność, a reguły relacji między kolumnami na spójność przy kolejnej ocenie." %}</p>
 
-{% if can_manage_rules and not accepts_new_rules %}
-    <div class="alert alert-secondary py-2" role="status">{% trans "Zbiór jest zarchiwizowany – nowe reguły nie są przyjmowane. Istniejące reguły można usunąć." %}</div>
+{% if can_manage_rules %}
+    {% if accepts_new_rules %}
+        <p class="d-flex flex-wrap gap-2">
+            {% for slug, label in rule_forms %}
+                <a class="btn btn-outline-primary btn-sm" href="{% url 'quality:rule_add' dataset.pk slug %}">{% blocktrans %}Dodaj: {{ label }}{% endblocktrans %}</a>
+            {% endfor %}
+        </p>
+    {% else %}
+        <div class="alert alert-secondary py-2" role="status">{% trans "Zbiór jest zarchiwizowany – nowe reguły nie są przyjmowane. Istniejące reguły można usunąć." %}</div>
+    {% endif %}
 {% endif %}
 
 {% if rules %}
