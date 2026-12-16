@@ -49,6 +49,32 @@ Fragment w stanie końcowym (DONE, FAILED) nie ma hx-trigger, więc odpytywanie 
     {% endif %}
 
     {% if selected %}
+        {% if selected.processing_status == 'DONE' %}
+            <section aria-labelledby="quality-heading" class="mt-4">
+                <h2 class="h5" id="quality-heading">{% trans "Ocena jakości" %} — {% trans "wersja" %} {{ selected.version_no }}</h2>
+                {% if assessment %}
+                    <p role="status">{% trans "Status oceny" %}: {{ assessment.get_status_display }}
+                        {% if assessment.status == 'FAILED' and assessment.error %}— {{ assessment.error }}{% endif %}
+                    </p>
+                    {% if assessment.status == 'DONE' %}
+                        <dl class="row">
+                            <dt class="col-sm-3">DQS</dt><dd class="col-sm-9">{% if assessment.dqs is not None %}{{ assessment.dqs }}%{% else %}–{% endif %}</dd>
+                            <dt class="col-sm-3">{% trans "Kompletność" %}</dt><dd class="col-sm-9">{% if assessment.completeness is not None %}{{ assessment.completeness }}%{% else %}–{% endif %}</dd>
+                            <dt class="col-sm-3">{% trans "Unikalność" %}</dt><dd class="col-sm-9">{% if assessment.uniqueness is not None %}{{ assessment.uniqueness }}%{% else %}–{% endif %}</dd>
+                            <dt class="col-sm-3">{% trans "Aktualność" %}</dt><dd class="col-sm-9">{% if assessment.timeliness is not None %}{{ assessment.timeliness }}%{% else %}–{% endif %}</dd>
+                        </dl>
+                    {% endif %}
+                {% else %}
+                    <p>{% trans "Ocena nie została jeszcze zlecona." %}</p>
+                {% endif %}
+                {% if can_reassess %}
+                    <form method="post" action="{% url 'catalog:dataset_reassess' dataset.pk selected.version_no %}">
+                        {% csrf_token %}
+                        <button class="btn btn-outline-primary btn-sm" type="submit">{% trans "Oceń ponownie" %}</button>
+                    </form>
+                {% endif %}
+            </section>
+        {% endif %}
         <h2 class="h5 mt-4">{% blocktrans with no=selected.version_no %}Kolumny wersji {{ no }}{% endblocktrans %}</h2>
         {% if selected.processing_status == 'DONE' %}
             {% if columns %}
