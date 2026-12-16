@@ -4,12 +4,14 @@ from __future__ import annotations
 import logging
 
 from celery import shared_task
+from celery.signals import worker_ready
 from django.db import transaction
 from django.utils import timezone
 
 from apps.catalog.models import DatasetVersion
 from apps.catalog.storage import open_dataset_file
 from apps.quality.models import QualityAssessment, QualitySettings
+from apps.quality.recovery import requeue_stuck_assessments
 from apps.quality.scoring import assess_csv
 
 logger = logging.getLogger(__name__)
@@ -85,3 +87,11 @@ def assess_dataset_version(assessment_id: int) -> str | None:
         logger.error("Ocena id=%s: FAILED (%s).", assessment_id, reason)
         return Status.FAILED
     return None
+
+
+@worker_ready.connect
+def requeue_stuck_assessments_on_worker_ready(sender=None, **kwargs) -> None:
+    try:
+        requeue_stuck_assessments(enqueue=enqueue_assessment)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Nie udało się ponowić ocen po starcie workera (%s).", type(exc).__name__)
