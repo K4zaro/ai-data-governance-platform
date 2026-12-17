@@ -10,6 +10,7 @@ from apps.audit.services import log_audit_event
 from apps.catalog.assignments import CatalogRuleError
 from apps.catalog.models import Dataset
 
+from .dashboard import dashboard_context
 from .forms import RULE_FORMS
 from .models import QualityRule
 from .rules import (
@@ -114,3 +115,12 @@ def rule_add(request, pk, kind):
         return redirect("quality:dataset_rules", pk=dataset.pk)
     context = {"dataset": dataset, "form": form, "version": version, "kind_label": form.kind.label}
     return render(request, "quality/rule_form.html", context)
+
+
+@login_required
+@require_GET
+def dataset_dashboard(request, pk):
+    """Dashboard jakości zbioru (IAP-15): najnowsza ocena wybranej wersji. Dostęp: każdy zalogowany."""
+    dataset = get_object_or_404(Dataset, pk=pk)
+    context = dashboard_context(dataset, request.GET.get("wersja"))
+    return render(request, "quality/dataset_dashboard.html", context)
