@@ -17,6 +17,8 @@ from apps.accounts.permissions import role_required
 from apps.accounts.roles import Role
 from apps.audit.models import AuditAction
 from apps.audit.services import log_audit_event
+from apps.quality.models import QualityAssessment
+from apps.quality.tasks import create_assessment
 
 from .classification_review import can_classify, change_column_classification
 from .evaluation_settings import (
@@ -112,16 +114,23 @@ def _versions_panel_context(request, dataset):
         )
         for column in columns:
             column.dtype_label = DTYPE_LABELS.get(column.dtype, column.dtype)
+    assessment = (
+        selected.quality_assessments.order_by("-pk").first() if selected is not None else None
+    )
     return {
         "dataset": dataset,
         "versions": versions,
         "selected": selected,
         "columns": columns,
+        "assessment": assessment,
+        "can_reassess": can_edit_evaluation_settings(request.user, dataset),
         "can_classify": can_classify(request.user, dataset),
         "classification_choices": DatasetColumn.Classification.choices,
-        "processing": any(v.processing_status in IN_PROGRESS_STATUSES for v in versions),
+        "processing": any(v.processing_status in IN_PROGRESS_STATUSES for v in versions)
+        or (assessment is not None and assessment.status in ("PENDING", "RUNNING")),
         # Odcisk stanu wersji: odpytanie z tym samym odciskiem dostaje 204 i HTMX nie podmienia sekcji.
-        "state": ",".join(f"{v.version_no}:{v.processing_status}" for v in versions),
+        "state": ",".join(f"{v.version_no}:{v.processing_status}" for v in versions)
+        + (f";assessment:{assessment.pk}:{assessment.status}" if assessment else ""),
     }
 
 
@@ -138,6 +147,27 @@ def dataset_detail(request, pk):
     context["accepts_new_versions"] = accepts_new_versions(dataset)
     context["can_edit_evaluation_settings"] = can_edit_evaluation_settings(request.user, dataset)
     return render(request, "catalog/dataset_detail.html", context)
+
+
+@login_required
+@require_POST
+def dataset_reassess(request, pk, version_no):
+    dataset = get_object_or_404(Dataset, pk=pk)
+    if not can_edit_evaluation_settings(request.user, dataset):
+        log_audit_event(
+            action=AuditAction.ACCESS_DENIED,
+            object_type="dataset",
+            object_id=dataset.pk,
+            request=request,
+            after={"required": "ADMIN or dataset STEWARD"},
+        )
+        raise PermissionDenied("Ocenę może ponowić Administrator albo Steward tego zbioru.")
+    version = get_object_or_404(DatasetVersion, dataset=dataset, version_no=version_no)
+    if version.processing_status != DatasetVersion.ProcessingStatus.DONE:
+        raise PermissionDenied("Można ocenić tylko przetworzoną wersję.")
+    create_assessment(version)
+    messages.success(request, "Zlecono ponowną ocenę wersji.")
+    return redirect(f"{reverse('catalog:dataset_detail', args=[dataset.pk])}?wersja={version_no}")
 
 
 @login_required
