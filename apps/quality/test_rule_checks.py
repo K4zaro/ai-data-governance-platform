@@ -116,6 +116,56 @@ class MalformedRuleTests(SimpleTestCase):
         self.assertIsNone(result.accuracy.score)
 
 
+class ParamSafetyTests(SimpleTestCase):
+    def test_deeply_nested_pattern_skips_rule_not_crash(self):
+        rule = _rule("REGEX", ["c"], {"pattern": "(" * 1000 + ")" * 1000})
+        outcome = run_rules(_frame("c\na\n"), [rule]).outcomes[0]
+        self.assertEqual(outcome.warning_code, rule_checks.WARNING_RULE_INVALID)
+
+    def test_non_boolean_ignore_case_is_invalid(self):
+        rule = _rule("ALLOWED_VALUES", ["c"], {"values": ["a"], "ignore_case": "false"})
+        outcome = run_rules(_frame("c\nA\n"), [rule]).outcomes[0]
+        self.assertEqual(outcome.warning_code, rule_checks.WARNING_RULE_INVALID)
+
+
+class OverflowTests(SimpleTestCase):
+    def test_huge_or_infinite_range_params_skip_rule_not_crash(self):
+        rules = [
+            _rule("RANGE", ["a"], {"min": 10**400}, rule_id=1),
+            _rule("RANGE", ["a"], {"max": 10**400}, rule_id=2),
+            _rule("RANGE", ["a"], {"min": "1e999"}, rule_id=3),
+            _rule("RANGE", ["a"], {"max": float("inf")}, rule_id=4),
+            _rule("RANGE", ["a"], {"min": 0}, rule_id=5),
+        ]
+        result = run_rules(_frame("a\n1\n-1\n"), rules)
+        self.assertEqual(
+            [o.warning_code for o in result.outcomes],
+            [rule_checks.WARNING_RULE_INVALID] * 4 + [None],
+        )
+        self.assertEqual(result.outcomes[4].violations, 1)  # pozostałe reguły działają dalej
+        self.assertEqual(result.accuracy.score, 50.0)
+
+    def test_overflow_anywhere_in_rule_is_caught_by_safety_net(self):
+        def overflow(value):
+            raise OverflowError
+
+        old = rule_checks._number
+        rule_checks._number = overflow
+        self.addCleanup(setattr, rule_checks, "_number", old)
+        outcome = run_rules(_frame("a\n1\n"), [_rule("RANGE", ["a"], {"min": 0})]).outcomes[0]
+        self.assertEqual(outcome.warning_code, rule_checks.WARNING_RULE_INVALID)
+
+    def test_infinite_cell_breaks_range_rule(self):
+        csv = "a\n1\n1e999\n-1e999\n"
+        self.assertEqual(_violations(csv, _rule("RANGE", ["a"], {"min": 0})), 2)
+        self.assertEqual(_violations(csv, _rule("RANGE", ["a"], {"max": 5})), 2)
+
+    def test_infinite_cell_breaks_number_relation(self):
+        csv = "a,b\n1e999,1e999\n1,2\n"
+        rule = _rule("CROSS_COLUMN", ["a", "b"], {"operator": "<=", "compare_as": "number"})
+        self.assertEqual(_violations(csv, rule), 1)
+
+
 class AllowedValuesTests(SimpleTestCase):
     def test_case_sensitive_by_default(self):
         rule = _rule("ALLOWED_VALUES", ["c"], {"values": ["PL", "DE"]})

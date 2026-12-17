@@ -21,6 +21,7 @@ kolumnę, także gdy łamie kilka reguł); naruszenie relacji liczy się obu kol
 """
 from __future__ import annotations
 
+import math
 import operator
 import time
 from dataclasses import dataclass, field
@@ -139,7 +140,7 @@ def run_rules(frame: pd.DataFrame, rules) -> RuleChecksResult:
                 RuleOutcome(**base, warning_code=skipped.code, warning_columns=names)
             )
             continue
-        except (TypeError, ValueError, AttributeError):  # parametry o nieoczekiwanym typie
+        except (TypeError, ValueError, AttributeError, OverflowError):  # parametry o złym typie/zakresie
             outcomes.append(
                 RuleOutcome(**base, warning_code=WARNING_RULE_INVALID, warning_columns=names)
             )
@@ -219,15 +220,20 @@ def _number(value) -> float | None:
     if isinstance(value, bool):
         raise _InvalidRule
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):  # np. 10**400
         raise _InvalidRule from None
+    if not math.isfinite(number):  # np. "1e999" albo "nan" w parametrach
+        raise _InvalidRule
+    return number
 
 
 def _parse_numbers(text: pd.Series) -> pd.Series:
-    """Liczby z tekstu (przecinek dziesiętny jak kropka); co nie jest liczbą, to NaN."""
+    """Liczby z tekstu (przecinek dziesiętny jak kropka); co nie jest liczbą skończoną
+    (np. „abc”, „1e999” = nieskończoność), to NaN."""
     matching = text.where(text.str.fullmatch(FLOAT_PATTERN))
-    return pd.to_numeric(matching.str.replace(",", ".", regex=False), errors="coerce")
+    numbers = pd.to_numeric(matching.str.replace(",", ".", regex=False), errors="coerce")
+    return numbers.mask(numbers.abs() == math.inf)
 
 
 def _range(text, present, params) -> pd.Series:
@@ -249,7 +255,7 @@ def _regex(text, present, params) -> pd.Series:
         raise _InvalidRule
     try:
         compiled = regex.compile(pattern)
-    except regex.error:
+    except (regex.error, RecursionError, OverflowError, MemoryError):  # np. 500 zagnieżdżonych nawiasów
         raise _InvalidRule from None
     bad_values = set()
     deadline = time.monotonic() + REGEX_TOTAL_TIMEOUT_SECONDS
@@ -269,7 +275,9 @@ def _allowed_values(text, present, params) -> pd.Series:
     values = params.get("values")
     if not isinstance(values, (list, tuple)) or not values:
         raise _InvalidRule
-    ignore_case = bool(params.get("ignore_case", False))
+    ignore_case = params.get("ignore_case", False)
+    if not isinstance(ignore_case, bool):  # np. "false" z JSON-a nie może znaczyć „tak”
+        raise _InvalidRule
     allowed = {str(value).strip() for value in values}
     if ignore_case:
         allowed = {value.casefold() for value in allowed}
