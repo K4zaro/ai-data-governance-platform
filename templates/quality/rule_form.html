@@ -1,0 +1,33 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{% trans "Nowa reguła" %}: {{ kind_label }} – {{ dataset.name }} | Data Governance{% endblock %}
+
+{% block content %}
+<nav aria-label="{% trans 'Ścieżka' %}">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item"><a href="{% url 'catalog:dataset_list' %}">{% trans "Katalog" %}</a></li>
+        <li class="breadcrumb-item"><a href="{% url 'catalog:dataset_detail' dataset.pk %}">{{ dataset.name }}</a></li>
+        <li class="breadcrumb-item"><a href="{% url 'quality:dataset_rules' dataset.pk %}">{% trans "Reguły jakości" %}</a></li>
+        <li class="breadcrumb-item active" aria-current="page">{% trans "Nowa reguła" %}</li>
+    </ol>
+</nav>
+
+<h1 class="h3 mb-1">{% trans "Nowa reguła" %}: {{ kind_label|lower }}</h1>
+
+{% if version is None %}
+    <div class="alert alert-warning" role="status">{% trans "Zbiór nie ma jeszcze przetworzonej wersji. Reguły można dodać, gdy przetwarzanie wersji się zakończy – kolumny wybiera się z jej listy." %}</div>
+    <a class="btn btn-outline-secondary" href="{% url 'quality:dataset_rules' dataset.pk %}">{% trans "Wróć do reguł" %}</a>
+{% elif not form.has_columns %}
+    <div class="alert alert-warning" role="status">{% blocktrans with no=version.version_no %}Wersja {{ no }} nie ma kolumn, dla których można dodać taką regułę.{% endblocktrans %}</div>
+    <a class="btn btn-outline-secondary" href="{% url 'quality:dataset_rules' dataset.pk %}">{% trans "Wróć do reguł" %}</a>
+{% else %}
+    <p class="text-body-secondary mb-4">{% blocktrans with no=version.version_no %}Kolumny pochodzą z wersji {{ no }} – najnowszej przetworzonej.{% endblocktrans %}</p>
+    <form method="post" class="col-lg-8" novalidate>
+        {% csrf_token %}
+        {% include 'catalog/_form_fields.html' %}
+        <button type="submit" class="btn btn-primary">{% trans "Dodaj regułę" %}</button>
+        <a class="btn btn-outline-secondary" href="{% url 'quality:dataset_rules' dataset.pk %}">{% trans "Anuluj" %}</a>
+    </form>
+{% endif %}
+{% endblock %}

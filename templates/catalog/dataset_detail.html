@@ -51,6 +51,7 @@
     {% if can_edit_evaluation_settings %}
         <a class="btn btn-outline-secondary btn-sm" href="{% url 'catalog:dataset_evaluation_settings' dataset.pk %}">{% trans "Zmień ustawienia oceny" %}</a>
     {% endif %}
+    <a class="btn btn-outline-secondary btn-sm" href="{% url 'quality:dataset_rules' dataset.pk %}">{% trans "Reguły jakości" %}</a>
 </section>
 
 {% include 'catalog/_versions_panel.html' %}
