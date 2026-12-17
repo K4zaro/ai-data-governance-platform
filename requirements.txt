@@ -5,3 +5,4 @@ psycopg[binary]>=3.2,<4
 packaging>=24,<27
 pandas>=2.2,<3
 numpy>=1.26,<3
+regex>=2024.11
