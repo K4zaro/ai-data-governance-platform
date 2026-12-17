@@ -20,6 +20,11 @@ MAX_PATTERN_LENGTH = 200
 MAX_ALLOWED_VALUES = 100
 MAX_ALLOWED_VALUE_LENGTH = 200
 
+# Granice zakresu: najwyżej 18 cyfr, w tym 6 po przecinku (12 przed). Bez limitu formularz
+# przyjąłby np. 1e999, a float() przy wykonywaniu reguły (IAP-90) rzuca wtedy OverflowError.
+RANGE_MAX_DIGITS = 18
+RANGE_DECIMAL_PLACES = 6
+
 COLUMN_ERRORS = {
     "required": "Wybierz kolumnę.",
     "invalid_choice": "Kolumny %(value)s nie ma w najnowszej przetworzonej wersji zbioru.",
@@ -73,27 +78,37 @@ class RuleForm(forms.Form):
         raise NotImplementedError
 
 
+def _bound_field(label: str, help_text: str):
+    return forms.DecimalField(
+        label=label,
+        required=False,
+        localize=True,
+        max_digits=RANGE_MAX_DIGITS,
+        decimal_places=RANGE_DECIMAL_PLACES,
+        help_text=help_text,
+        error_messages={
+            "invalid": f"{label} musi być liczbą.",
+            "max_digits": f"{label} może mieć najwyżej {RANGE_MAX_DIGITS} cyfr.",
+            "max_decimal_places": f"{label} może mieć najwyżej {RANGE_DECIMAL_PLACES} cyfr "
+            "po przecinku.",
+            "max_whole_digits": f"{label} może mieć najwyżej "
+            f"{RANGE_MAX_DIGITS - RANGE_DECIMAL_PLACES} cyfr przed przecinkiem.",
+        },
+        widget=forms.TextInput(attrs={"class": "form-control", "inputmode": "decimal"}),
+    )
+
+
 class RangeRuleForm(RuleForm):
     """Zakres wartości (poprawność). Tylko kolumny liczbowe; co najmniej jedna granica."""
 
     kind = QualityRule.Kind.RANGE
     allowed_dtypes = NUMERIC_DTYPES
 
-    min_value = forms.DecimalField(
-        label="Minimum",
-        required=False,
-        localize=True,
-        help_text="Najmniejsza dozwolona wartość. Puste pole: bez dolnej granicy.",
-        error_messages={"invalid": "Minimum musi być liczbą."},
-        widget=forms.TextInput(attrs={"class": "form-control", "inputmode": "decimal"}),
+    min_value = _bound_field(
+        "Minimum", "Najmniejsza dozwolona wartość. Puste pole: bez dolnej granicy."
     )
-    max_value = forms.DecimalField(
-        label="Maksimum",
-        required=False,
-        localize=True,
-        help_text="Największa dozwolona wartość. Puste pole: bez górnej granicy.",
-        error_messages={"invalid": "Maksimum musi być liczbą."},
-        widget=forms.TextInput(attrs={"class": "form-control", "inputmode": "decimal"}),
+    max_value = _bound_field(
+        "Maksimum", "Największa dozwolona wartość. Puste pole: bez górnej granicy."
     )
 
     def clean(self):
