@@ -15,6 +15,7 @@ from apps.catalog.classification_review import sync_contains_pii
 from apps.catalog.models import DatasetColumn, DatasetVersion
 from apps.catalog.profiling import ColumnProfile, ProfilingError, profile_csv
 from apps.catalog.storage import open_dataset_file
+from apps.quality.tasks import create_assessment
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +90,8 @@ def profile_dataset_version(version_id: int) -> str | None:
                 if column.name not in manual_names
             )
             sync_contains_pii(version_id)  # z kolumn w bazie, razem z ręcznymi
+            version.processing_status = Status.DONE
+            create_assessment(version)
     except _Superseded:
         return _log_superseded(version_id)
     except ProfilingError as exc:

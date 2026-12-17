@@ -78,6 +78,7 @@ class QualityAssessment(models.Model):
         DatasetVersion, on_delete=models.CASCADE, related_name="quality_assessments"
     )
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+    created_at = models.DateTimeField(auto_now_add=True)
     error = models.TextField(blank=True, help_text="Przyczyna błędu (bez wartości z pliku)")
     started_at = models.DateTimeField(null=True, blank=True, help_text="Początek oceny (RUNNING)")
     completeness = _score_field("Kompletność 0-100; NULL = nieoceniona")
