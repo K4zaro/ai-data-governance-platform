@@ -50,6 +50,8 @@
                 {% endfor %}
             </div>
         </section>
+
+        {% include 'quality/_dashboard_problems.html' %}
     {% else %}
         <p class="alert alert-secondary" role="status">{% trans "Ta wersja nie ma jeszcze oceny jakości." %}</p>
     {% endif %}

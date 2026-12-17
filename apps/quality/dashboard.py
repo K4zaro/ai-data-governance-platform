@@ -91,6 +91,54 @@ def dimension_cards(assessment: QualityAssessment, settings: QualitySettings) ->
     return cards
 
 
+@dataclass(frozen=True)
+class ColumnProblem:
+    name: str
+    completeness: float | None
+    missing: int
+    violations: int | None  # None = żadna reguła tej kolumny nie została wykonana
+
+    @property
+    def problem_count(self) -> int:
+        return self.missing + (self.violations or 0)
+
+
+def column_problems(assessment: QualityAssessment) -> tuple[list[ColumnProblem], int]:
+    """Kolumny z brakami albo naruszeniami reguł (najwięcej problemów najpierw) i liczba
+    kolumn bez problemów. Same liczby z ``column_details``, bez wartości z pliku."""
+    columns = (assessment.column_details or {}).get("columns", {})
+    problems = [
+        ColumnProblem(
+            name=name,
+            completeness=info.get("completeness"),
+            missing=int(info.get("missing") or 0),
+            violations=info.get("violations"),
+        )
+        for name, info in columns.items()
+    ]
+    with_problems = [p for p in problems if p.problem_count > 0]
+    order = {name: index for index, name in enumerate(columns)}
+    with_problems.sort(key=lambda p: (-p.problem_count, order[p.name]))
+    return with_problems, len(problems) - len(with_problems)
+
+
+def dataset_problems(assessment: QualityAssessment) -> dict:
+    """Problemy całego zbioru: duplikaty klucza, wiek danych względem SLA, ostrzeżenia oceny."""
+    details = assessment.column_details or {}
+    uniqueness = details.get("uniqueness", {})
+    timeliness = details.get("timeliness", {})
+    sla_days, age_days = timeliness.get("sla_days"), timeliness.get("age_days")
+    return {
+        "row_count": details.get("row_count"),
+        "duplicates": int(uniqueness.get("duplicates") or 0),
+        "key_columns": uniqueness.get("key_columns") or [],
+        "sla_days": sla_days,
+        "age_days": age_days,
+        "stale": sla_days is not None and age_days is not None and age_days > sla_days,
+        "warnings": [w.get("message", "") for w in details.get("warnings", []) if w.get("message")],
+    }
+
+
 def dashboard_context(dataset: Dataset, requested_version: str | None) -> dict:
     version = selected_version(dataset, requested_version)
     assessment = latest_assessment(version)
@@ -103,10 +151,17 @@ def dashboard_context(dataset: Dataset, requested_version: str | None) -> dict:
         "settings": settings,
         "cards": [],
         "dqs_below_threshold": False,
+        "column_problems": [],
+        "columns_without_problems": 0,
+        "dataset_problems": {},
     }
     if assessment is not None and assessment.status == QualityAssessment.Status.DONE:
         context["cards"] = dimension_cards(assessment, settings)
         context["dqs_below_threshold"] = (
             assessment.dqs is not None and assessment.dqs < settings.dqs_threshold
         )
+        problems, without = column_problems(assessment)
+        context["column_problems"] = problems
+        context["columns_without_problems"] = without
+        context["dataset_problems"] = dataset_problems(assessment)
     return context
