@@ -1,7 +1,33 @@
 {% load i18n %}
-<div id="dashboard-panel">
+{% comment %}
+Dopóki trwa profilowanie wersji albo ocena, panel odpytuje serwer co 3 s (jak karta zbioru, IAP-76).
+Bez zmiany stanu serwer odpowiada 204; panel w stanie końcowym nie ma hx-trigger.
+{% endcomment %}
+<div id="dashboard-panel"{% if in_progress %}
+     hx-get="{% url 'quality:dashboard_panel' dataset.pk %}?stan={{ state|urlencode }}&amp;wersja={{ selected.version_no }}"
+     hx-trigger="every 3s"
+     hx-swap="outerHTML"{% endif %}>
     {% if not selected %}
         <p class="alert alert-info" role="status">{% trans "Zbiór nie ma jeszcze żadnej wersji." %}</p>
+    {% elif in_progress %}
+        <p class="alert alert-secondary" role="status">
+            <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>
+            {% if selected.processing_status != 'DONE' %}
+                {% blocktrans with no=selected.version_no %}Wersja {{ no }} jest jeszcze przetwarzana. Ocena jakości zacznie się po profilowaniu.{% endblocktrans %}
+            {% else %}
+                {% blocktrans with no=selected.version_no status=assessment.get_status_display %}Ocena wersji {{ no }} trwa ({{ status }}). Wynik pojawi się bez przeładowania strony.{% endblocktrans %}
+            {% endif %}
+        </p>
+    {% elif selected.processing_status == 'FAILED' %}
+        <div class="alert alert-danger" role="status">
+            <p class="mb-1">{% trans "Profilowanie tej wersji nie powiodło się, więc nie ma oceny jakości." %}</p>
+            {% if selected.processing_error %}<p class="mb-0">{% trans "Przyczyna" %}: {{ selected.processing_error }}</p>{% endif %}
+        </div>
+    {% elif assessment.status == 'FAILED' %}
+        <div class="alert alert-danger" role="status">
+            <p class="mb-1">{% trans "Ocena jakości tej wersji nie powiodła się." %}</p>
+            {% if assessment.error %}<p class="mb-0">{% trans "Przyczyna" %}: {{ assessment.error }}</p>{% endif %}
+        </div>
     {% elif assessment.status == 'DONE' %}
         <p class="text-body-secondary">
             {% blocktrans with no=selected.version_no %}Wersja {{ no }}{% endblocktrans %} ·

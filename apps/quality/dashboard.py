@@ -139,6 +139,28 @@ def dataset_problems(assessment: QualityAssessment) -> dict:
     }
 
 
+IN_PROGRESS = ("PENDING", "RUNNING")
+
+
+def is_in_progress(version: DatasetVersion | None, assessment: QualityAssessment | None) -> bool:
+    """Czy dashboard ma się odświeżać: trwa profilowanie wersji albo jej ocena."""
+    if version is None:
+        return False
+    if version.processing_status in IN_PROGRESS:
+        return True
+    return assessment is not None and assessment.status in IN_PROGRESS
+
+
+def state_fingerprint(version: DatasetVersion | None, assessment: QualityAssessment | None) -> str:
+    """Odcisk stanu: odpytanie z tym samym odciskiem dostaje 204 i HTMX nic nie podmienia."""
+    if version is None:
+        return "-"
+    parts = [str(version.pk), version.processing_status]
+    if assessment is not None:
+        parts += [str(assessment.pk), assessment.status]
+    return ":".join(parts)
+
+
 def dashboard_context(dataset: Dataset, requested_version: str | None) -> dict:
     version = selected_version(dataset, requested_version)
     assessment = latest_assessment(version)
@@ -154,6 +176,8 @@ def dashboard_context(dataset: Dataset, requested_version: str | None) -> dict:
         "column_problems": [],
         "columns_without_problems": 0,
         "dataset_problems": {},
+        "in_progress": is_in_progress(version, assessment),
+        "state": state_fingerprint(version, assessment),
     }
     if assessment is not None and assessment.status == QualityAssessment.Status.DONE:
         context["cards"] = dimension_cards(assessment, settings)
