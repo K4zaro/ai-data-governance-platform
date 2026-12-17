@@ -382,6 +382,36 @@ class RuleAddViewTests(RulesTestBase):
         self.assertFalse(QualityRule.objects.exists())
         self.assertFalse(self.rule_logs(AuditAction.QUALITY_RULE_CREATED).exists())
 
+    def test_range_bounds_are_limited_to_18_digits_and_6_decimal_places(self):
+        # 1e999 zapisane bez limitu wywala float() przy wykonywaniu reguły (IAP-90).
+        cases = [
+            ({"min_value": "1e999"}, "Minimum może mieć najwyżej 18 cyfr."),
+            ({"max_value": "-1E999"}, "Maksimum może mieć najwyżej 18 cyfr."),
+            ({"min_value": "1234567890123"},
+             "Minimum może mieć najwyżej 12 cyfr przed przecinkiem."),
+            ({"min_value": "0,1234567"}, "Minimum może mieć najwyżej 6 cyfr po przecinku."),
+            ({"max_value": "inf"}, "Maksimum musi być liczbą."),
+            ({"min_value": "NaN"}, "Minimum musi być liczbą."),
+        ]
+        self.client.force_login(self.steward)
+        for data, message in cases:
+            with self.subTest(data=data):
+                response = self.client.post(self.url("zakres"), {"column": "wiek", **data})
+
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, message)
+        self.assertFalse(QualityRule.objects.exists())
+
+    def test_range_bounds_at_the_limit_are_saved_and_convert_to_float(self):
+        self.post(
+            "zakres",
+            {"column": "wiek", "min_value": "-999999999999,999999", "max_value": "999999999999"},
+        )
+
+        params = QualityRule.objects.get().params
+        self.assertEqual(params, {"min": -999999999999.999999, "max": 999999999999})
+        self.assertEqual(float(params["max"]), 999999999999.0)
+
     def test_range_offers_only_numeric_columns(self):
         self.client.force_login(self.steward)
 
