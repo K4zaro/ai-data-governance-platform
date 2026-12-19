@@ -1,0 +1,58 @@
+{% load i18n %}
+<section class="mb-4" aria-labelledby="problems-heading">
+    <h2 class="h5" id="problems-heading">{% trans "Problemy" %}</h2>
+
+    <ul class="mb-3">
+        <li>
+            {% blocktrans count rows=dataset_problems.row_count|default:0 %}Plik ma {{ rows }} wiersz.{% plural %}Plik ma {{ rows }} wierszy.{% endblocktrans %}
+        </li>
+        <li>
+            {% if dataset_problems.duplicates %}
+                <strong>{% blocktrans count n=dataset_problems.duplicates %}{{ n }} zduplikowany wiersz{% plural %}{{ n }} zduplikowanych wierszy{% endblocktrans %}</strong>
+            {% else %}
+                {% trans "Brak duplikatów" %}
+            {% endif %}
+            ({% if dataset_problems.key_columns %}{% trans "klucz" %}: {{ dataset_problems.key_columns|join:", " }}{% else %}{% trans "klucz: cały wiersz" %}{% endif %})
+        </li>
+        {% if dataset_problems.sla_days %}
+            <li>
+                {% if dataset_problems.stale %}<strong>{% endif %}
+                {% blocktrans with age=dataset_problems.age_days|floatformat:1 sla=dataset_problems.sla_days %}Wiek danych: {{ age }} dni przy SLA {{ sla }} dni{% endblocktrans %}{% if dataset_problems.stale %} – {% trans "dane nieaktualne" %}</strong>{% endif %}
+            </li>
+        {% endif %}
+        {% for message in dataset_problems.warnings %}
+            <li class="text-warning-emphasis">{{ message }}</li>
+        {% endfor %}
+    </ul>
+
+    {% if column_problems %}
+        <div class="table-responsive">
+            <table class="table table-sm align-middle">
+                <caption class="visually-hidden">{% trans "Kolumny z problemami, od największej liczby problemów" %}</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">{% trans "Kolumna" %}</th>
+                        <th scope="col" class="text-end">{% trans "Kompletność" %}</th>
+                        <th scope="col" class="text-end">{% trans "Puste komórki" %}</th>
+                        <th scope="col" class="text-end">{% trans "Naruszenia reguł" %}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for problem in column_problems %}
+                        <tr>
+                            <th scope="row">{{ problem.name }}</th>
+                            <td class="text-end">{% if problem.completeness is not None %}{{ problem.completeness|floatformat:1 }}%{% else %}–{% endif %}</td>
+                            <td class="text-end">{{ problem.missing }}</td>
+                            <td class="text-end">{% if problem.violations is not None %}{{ problem.violations }}{% else %}<span class="text-body-secondary">{% trans "brak reguł" %}</span>{% endif %}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if columns_without_problems %}
+            <p class="small text-body-secondary">{% blocktrans count n=columns_without_problems %}{{ n }} kolumna bez problemów.{% plural %}Kolumny bez problemów: {{ n }}.{% endblocktrans %}</p>
+        {% endif %}
+    {% else %}
+        <p class="text-body-secondary" role="status">{% trans "Żadna kolumna nie ma pustych komórek ani naruszeń reguł." %}</p>
+    {% endif %}
+</section>

@@ -1,15 +1,21 @@
+from urllib.parse import urlencode
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import PermissionDenied
-from django.http import Http404
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.vary import vary_on_headers
 
 from apps.audit.models import AuditAction
 from apps.audit.services import log_audit_event
 from apps.catalog.assignments import CatalogRuleError
 from apps.catalog.models import Dataset
 
+from .dashboard import dashboard_context
 from .forms import RULE_FORMS
 from .models import QualityRule
 from .rules import (
@@ -114,3 +120,40 @@ def rule_add(request, pk, kind):
         return redirect("quality:dataset_rules", pk=dataset.pk)
     context = {"dataset": dataset, "form": form, "version": version, "kind_label": form.kind.label}
     return render(request, "quality/rule_form.html", context)
+
+
+@login_required
+@require_GET
+def dataset_dashboard(request, pk):
+    """Dashboard jakości zbioru (IAP-15): najnowsza ocena wybranej wersji. Dostęp: każdy zalogowany."""
+    dataset = get_object_or_404(Dataset, pk=pk)
+    context = dashboard_context(dataset, request.GET.get("wersja"))
+    return render(request, "quality/dataset_dashboard.html", context)
+
+
+@require_GET
+@vary_on_headers("HX-Request")
+def dashboard_panel(request, pk):
+    """Fragment HTMX dashboardu odpytywany, gdy trwa profilowanie albo ocena (IAP-15).
+
+    Bez zmiany stanu odpowiada 204. Po wygaśnięciu sesji odpytanie HTMX dostaje HX-Redirect
+    na logowanie z powrotem na dashboard; zwykłe wejście bez HTMX przekierowuje na dashboard.
+    """
+    is_htmx = request.headers.get("HX-Request") == "true"
+    if not request.user.is_authenticated:
+        if not is_htmx:
+            return redirect_to_login(request.get_full_path())
+        response = HttpResponse(status=200)
+        response["HX-Redirect"] = redirect_to_login(
+            reverse("quality:dataset_dashboard", args=[pk])
+        ).url
+        return response
+    dataset = get_object_or_404(Dataset, pk=pk)
+    version_no = request.GET.get("wersja")
+    if not is_htmx:
+        url = reverse("quality:dataset_dashboard", args=[dataset.pk])
+        return redirect(f"{url}?{urlencode({'wersja': version_no})}" if version_no else url)
+    context = dashboard_context(dataset, version_no)
+    if request.GET.get("stan") == context["state"]:
+        return HttpResponse(status=204)
+    return render(request, "quality/_dashboard_panel.html", context)
