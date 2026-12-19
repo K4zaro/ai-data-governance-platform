@@ -1,0 +1,27 @@
+{# Dołącz do formularza wniosku z questionnaire_form=RiskQuestionnaireForm(...). #}
+{% if questionnaire_form.non_field_errors %}
+<div class="alert alert-danger" role="alert">
+    {% for error in questionnaire_form.non_field_errors %}<div>{{ error }}</div>{% endfor %}
+</div>
+{% endif %}
+
+<p class="form-text">
+    Zaznacz wszystkie pasujące pozycje w każdym bloku. Uwzględnij opisane warunki i wyjątki;
+    <a href="{{ questionnaire_form.iap130_url }}" target="_blank" rel="noopener noreferrer">pełny opis pytań i podstaw prawnych IAP-130</a>.
+</p>
+
+{% for field in questionnaire_form %}
+<fieldset class="mb-4" aria-describedby="{{ field.auto_id }}-help">
+    <legend class="fs-6 fw-semibold">{{ field.label }} <span aria-hidden="true">*</span></legend>
+    <div>{{ field }}</div>
+    {% if field.help_text %}<div class="form-text" id="{{ field.auto_id }}-help">{{ field.help_text }}</div>{% endif %}
+    {% if field.name == "regulated_safety_product" %}
+    <details class="form-text mt-2">
+        <summary>Akty z załącznika I pomocne przy odpowiedzi</summary>
+        <p>Sekcja A: zabawki, rekreacyjne jednostki pływające, dźwigi, urządzenia do atmosfer potencjalnie wybuchowych, urządzenia radiowe i ciśnieniowe, koleje linowe, środki ochrony indywidualnej, urządzenia spalające paliwa gazowe, wyroby medyczne oraz diagnostyka in vitro.</p>
+        <p>Sekcja B: ochrona lotnictwa cywilnego, pojazdy dwu- i trójkołowe, pojazdy rolnicze i leśne, wyposażenie morskie, kolej, pojazdy silnikowe i przyczepy, określone produkty lotnictwa cywilnego oraz maszyny. Sama obecność na liście nie wystarcza do odpowiedzi „Tak”.</p>
+    </details>
+    {% endif %}
+    {% for error in field.errors %}<div class="text-danger small mt-1" role="alert">{{ error }}</div>{% endfor %}
+</fieldset>
+{% endfor %}

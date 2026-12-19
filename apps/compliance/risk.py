@@ -6,65 +6,22 @@ przesłanek i przypisanie klas wymagają ponownego sprawdzenia po przeglądzie z
 
 from collections.abc import Mapping
 
+from .questionnaire import HIGH_RISK_CHOICES, PROHIBITED_CHOICES, TRANSPARENCY_CHOICES
+
 
 class RiskAnswersError(ValueError):
     """Brakujące, sprzeczne albo nieznane odpowiedzi w kwestionariuszu."""
 
 
-PROHIBITED_ANSWERS = frozenset(
-    {
-        "prohibited_manipulation",
-        "prohibited_exploitation_of_vulnerability",
-        "prohibited_nonconsensual_intimate_content",
-        "prohibited_child_sexual_abuse_content",
-        "prohibited_social_scoring",
-        "prohibited_crime_prediction_from_profiling_only",
-        "prohibited_untargeted_face_scraping",
-        "prohibited_emotion_in_work_or_education",
-        "prohibited_sensitive_biometric_inference",
-        "prohibited_public_realtime_biometric_identification",
-    }
-)
-
-HIGH_RISK_ANSWERS = frozenset(
-    {
-        "high_remote_biometric_identification",
-        "high_biometric_sensitive_categorisation",
-        "high_emotion_recognition",
-        "high_critical_infrastructure_safety",
-        "high_education_admission",
-        "high_learning_outcome_assessment",
-        "high_education_level_access",
-        "high_exam_misconduct_detection",
-        "high_recruitment_and_selection",
-        "high_employment_management",
-        "high_public_benefits_access",
-        "high_personal_credit_assessment",
-        "high_life_or_health_insurance_pricing",
-        "high_emergency_dispatch_or_triage",
-        "high_law_enforcement_victim_risk",
-        "high_law_enforcement_polygraph",
-        "high_law_enforcement_evidence",
-        "high_law_enforcement_crime_risk",
-        "high_law_enforcement_profiling",
-        "high_migration_polygraph",
-        "high_migration_person_risk",
-        "high_asylum_visa_residence_review",
-        "high_migration_person_identification",
-        "high_justice_decision_support",
-        "high_election_or_referendum_influence",
-    }
-)
-
-TRANSPARENCY_ANSWERS = frozenset(
-    {
-        "transparency_nonobvious_ai_interaction",
-        "transparency_synthetic_output_marking",
-        "transparency_deepfake_disclosure",
-        "transparency_public_interest_text",
-        "transparency_biometric_categorisation_or_emotion_recognition",
-    }
-)
+PROHIBITED_ANSWERS = frozenset(value for value, _ in PROHIBITED_CHOICES) - {
+    "prohibited_none"
+}
+HIGH_RISK_ANSWERS = frozenset(value for value, _ in HIGH_RISK_CHOICES) - {
+    "high_use_none"
+}
+TRANSPARENCY_ANSWERS = frozenset(value for value, _ in TRANSPARENCY_CHOICES) - {
+    "transparency_none"
+}
 
 
 def _validate_choices(value, *, field, allowed, none_answer):
