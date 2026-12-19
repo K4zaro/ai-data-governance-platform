@@ -24,6 +24,19 @@ def answers(**overrides):
 
 
 class RiskQuestionnaireFormTests(TestCase):
+    def test_form_classifies_all_four_risk_levels(self):
+        cases = (
+            (answers(prohibited_practices=["prohibited_social_scoring"]), "UNACCEPTABLE"),
+            (answers(regulated_safety_product="regulated_safety_product_yes"), "HIGH"),
+            (answers(transparency_uses=["transparency_deepfake_disclosure"]), "LIMITED"),
+            (answers(), "MINIMAL"),
+        )
+        for selected, expected in cases:
+            with self.subTest(expected=expected):
+                form = RiskQuestionnaireForm(selected)
+                self.assertTrue(form.is_valid(), form.errors.as_data())
+                self.assertEqual(form.risk_level, expected)
+
     def test_valid_answers_are_available_for_application_and_classification(self):
         selected = answers(
             high_risk_uses=["high_recruitment_and_selection"],
@@ -36,23 +49,29 @@ class RiskQuestionnaireFormTests(TestCase):
         self.assertEqual(form.get_answers(), selected)
 
     def test_each_block_is_required_even_for_prohibited_use(self):
-        selected = answers(prohibited_practices=["prohibited_social_scoring"])
-        del selected["transparency_uses"]
-        form = RiskQuestionnaireForm(selected)
+        for field in RiskQuestionnaireForm.answer_fields:
+            with self.subTest(field=field):
+                selected = answers(prohibited_practices=["prohibited_social_scoring"])
+                del selected[field]
+                form = RiskQuestionnaireForm(selected)
 
-        self.assertFalse(form.is_valid())
-        self.assertIn("transparency_uses", form.errors)
-        self.assertFalse(hasattr(form, "risk_level"))
-        with self.assertRaises(ValueError):
-            form.get_answers()
+                self.assertFalse(form.is_valid())
+                self.assertIn(field, form.errors)
+                self.assertFalse(hasattr(form, "risk_level"))
+                with self.assertRaises(ValueError):
+                    form.get_answers()
 
     def test_none_cannot_be_combined_with_another_answer(self):
-        form = RiskQuestionnaireForm(
-            answers(high_risk_uses=["high_use_none", "high_personal_credit_assessment"])
+        cases = (
+            ("prohibited_practices", ["prohibited_none", "prohibited_social_scoring"]),
+            ("high_risk_uses", ["high_use_none", "high_personal_credit_assessment"]),
+            ("transparency_uses", ["transparency_none", "transparency_deepfake_disclosure"]),
         )
-
-        self.assertFalse(form.is_valid())
-        self.assertIn("high_risk_uses", form.errors)
+        for field, selected in cases:
+            with self.subTest(field=field):
+                form = RiskQuestionnaireForm(answers(**{field: selected}))
+                self.assertFalse(form.is_valid())
+                self.assertIn(field, form.errors)
 
     def test_unknown_and_duplicate_choices_are_rejected(self):
         for selected in (["unknown"], ["prohibited_social_scoring"] * 2):
