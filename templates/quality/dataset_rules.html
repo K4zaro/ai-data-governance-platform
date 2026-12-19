@@ -1,0 +1,74 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{% trans "Reguły jakości" %} – {{ dataset.name }} | Data Governance{% endblock %}
+
+{% block content %}
+<nav aria-label="{% trans 'Ścieżka' %}">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item"><a href="{% url 'catalog:dataset_list' %}">{% trans "Katalog" %}</a></li>
+        <li class="breadcrumb-item"><a href="{% url 'catalog:dataset_detail' dataset.pk %}">{{ dataset.name }}</a></li>
+        <li class="breadcrumb-item active" aria-current="page">{% trans "Reguły jakości" %}</li>
+    </ol>
+</nav>
+
+<h1 class="h3 mb-1">{% trans "Reguły jakości" %}</h1>
+<p class="text-body-secondary mb-4">{% trans "Reguły zakresu, formatu i słownika wpływają na poprawność, a reguły relacji między kolumnami na spójność przy kolejnej ocenie." %}</p>
+
+{% if can_manage_rules %}
+    {% if accepts_new_rules %}
+        <p class="d-flex flex-wrap gap-2">
+            {% for slug, label in rule_forms %}
+                <a class="btn btn-outline-primary btn-sm" href="{% url 'quality:rule_add' dataset.pk slug %}">{% blocktrans %}Dodaj: {{ label }}{% endblocktrans %}</a>
+            {% endfor %}
+        </p>
+    {% else %}
+        <div class="alert alert-secondary py-2" role="status">{% trans "Zbiór jest zarchiwizowany – nowe reguły nie są przyjmowane. Istniejące reguły można usunąć." %}</div>
+    {% endif %}
+{% endif %}
+
+{% if rules %}
+    <div class="table-responsive">
+        <table class="table align-middle">
+            <thead>
+                <tr>
+                    <th scope="col">{% trans "Rodzaj" %}</th>
+                    <th scope="col">{% trans "Wymiar" %}</th>
+                    <th scope="col">{% trans "Kolumny" %}</th>
+                    <th scope="col">{% trans "Warunek" %}</th>
+                    <th scope="col">{% trans "Autor" %}</th>
+                    {% if can_manage_rules %}<th scope="col"><span class="visually-hidden">{% trans "Akcje" %}</span></th>{% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in rules %}
+                    <tr>
+                        <td>{{ item.rule.get_kind_display }}</td>
+                        <td>{{ item.rule.get_dimension_display }}</td>
+                        <td>
+                            {{ item.rule.columns|join:", " }}
+                            {% if item.missing_columns %}
+                                <div class="text-warning-emphasis small">
+                                    {% blocktrans with names=item.missing_columns|join:", " no=version.version_no %}Brak w wersji {{ no }}: {{ names }} – reguła zostanie pominięta w ocenie.{% endblocktrans %}
+                                </div>
+                            {% endif %}
+                        </td>
+                        <td><code class="text-body">{{ item.description }}</code></td>
+                        <td>{{ item.rule.created_by.get_full_name|default:item.rule.created_by.get_username }}</td>
+                        {% if can_manage_rules %}
+                            <td class="text-end">
+                                <form method="post" action="{% url 'quality:rule_delete' dataset.pk item.rule.pk %}">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-outline-danger btn-sm">{% trans "Usuń" %}</button>
+                                </form>
+                            </td>
+                        {% endif %}
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% else %}
+    <p class="text-body-secondary">{% trans "Zbiór nie ma jeszcze reguł jakości – poprawność i spójność nie są oceniane." %}</p>
+{% endif %}
+{% endblock %}
