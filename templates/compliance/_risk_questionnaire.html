@@ -15,11 +15,23 @@
     <legend class="fs-6 fw-semibold">{{ field.label }} <span aria-hidden="true">*</span></legend>
     <div>{{ field }}</div>
     {% if field.help_text %}<div class="form-text" id="{{ field.auto_id }}-help">{{ field.help_text }}</div>{% endif %}
+    {% if field.name == "prohibited_practices" %}
+    <details class="form-text mt-2">
+        <summary>Warunki dla intymnych materiałów i treści seksualnego wykorzystywania dzieci</summary>
+        <p>Art. 5 ust. 1 lit. ba–bb i ust. 1a: wprowadzenie do obrotu lub oddanie do użytku jest zakazane, jeśli taki wynik jest zamierzonym celem albo racjonalnie przewidywalnym i powtarzalnym skutkiem bez znacznych modyfikacji technicznych, przy braku odpowiednich zabezpieczeń. Użycie jest zakazane, gdy podmiot stosujący działa w tym celu. Dla lit. ba uwzględnij też ograniczenie z ust. 1b; dla lit. bb wyjątek wynikający z prawa krajowego.</p>
+    </details>
+    {% endif %}
     {% if field.name == "regulated_safety_product" %}
     <details class="form-text mt-2">
         <summary>Akty z załącznika I pomocne przy odpowiedzi</summary>
         <p>Sekcja A: zabawki, rekreacyjne jednostki pływające, dźwigi, urządzenia do atmosfer potencjalnie wybuchowych, urządzenia radiowe i ciśnieniowe, koleje linowe, środki ochrony indywidualnej, urządzenia spalające paliwa gazowe, wyroby medyczne oraz diagnostyka in vitro.</p>
         <p>Sekcja B: ochrona lotnictwa cywilnego, pojazdy dwu- i trójkołowe, pojazdy rolnicze i leśne, wyposażenie morskie, kolej, pojazdy silnikowe i przyczepy, określone produkty lotnictwa cywilnego oraz maszyny. Sama obecność na liście nie wystarcza do odpowiedzi „Tak”.</p>
+    </details>
+    {% endif %}
+    {% if field.name == "transparency_uses" %}
+    <details class="form-text mt-2">
+        <summary>Najważniejsze wyjątki od obowiązków z art. 50</summary>
+        <p>Interakcja: brak obowiązku, jeśli AI jest oczywista w danym kontekście. Oznaczanie treści: uwzględnij wyjątek standardowej edycji bez istotnej zmiany. Tekst o sprawie interesu publicznego: uwzględnij weryfikację lub kontrolę redakcyjną i odpowiedzialność redakcyjną. Art. 50 przewiduje również określone wyjątki dla prawnie dozwolonego ścigania przestępstw. Pełne warunki znajdują się w IAP-130.</p>
     </details>
     {% endif %}
     {% for error in field.errors %}<div class="text-danger small mt-1" role="alert">{{ error }}</div>{% endfor %}
