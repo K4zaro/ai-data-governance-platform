@@ -68,10 +68,14 @@ def _unassessed_reason(key: str, assessment: QualityAssessment) -> str:
         return "kolumn klucza nie ma w tej wersji"
     if key == "timeliness":
         return "zbiór nie ma ustawionego SLA odświeżania"
-    if key == "accuracy":
-        return "zbiór nie ma reguł poprawności"
-    if key == "consistency":
-        return "zbiór nie ma reguł spójności"
+    if key in ("accuracy", "consistency"):
+        # IAP-90: reguły pominięte (brak kolumny, błędne parametry, limit czasu) są w
+        # column_details["rules"][wymiar]["skipped"], a szczegóły w ostrzeżeniach oceny.
+        rules = details.get("rules", {}).get(key, {})
+        noun = "poprawności" if key == "accuracy" else "spójności"
+        if rules.get("skipped"):
+            return f"wszystkie reguły {noun} zostały pominięte (szczegóły w sekcji Problemy)"
+        return f"zbiór nie ma reguł {noun}"
     return "brak danych do oceny"
 
 

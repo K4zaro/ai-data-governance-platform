@@ -123,6 +123,30 @@ class DashboardResultTests(DashboardTestCase):
 
         self.assertContains(response, "Kolumn klucza nie ma w tej wersji")
 
+    def test_skipped_rules_are_not_described_as_missing_rules(self) -> None:
+        # Format column_details z IAP-90: reguły były, ale wszystkie pominięto.
+        details = {
+            **FULL_DETAILS,
+            "rules": {
+                "accuracy": {"evaluated": 0, "skipped": 2, "failed_rows": 0, "items": []},
+                "consistency": {"evaluated": 1, "skipped": 0, "failed_rows": 0, "items": []},
+            },
+            "warnings": [{
+                "code": "RULE_COLUMN_MISSING",
+                "rule_id": 7,
+                "columns": ["nr_klienta"],
+                "message": "Kolumny reguły nie ma w tej wersji, więc reguła została pominięta.",
+            }],
+        }
+        self.full_assessment(accuracy=None, column_details=details)
+
+        response = self.client.get(self.url)
+
+        cards = {card.key: card for card in response.context["cards"]}
+        self.assertIn("wszystkie reguły poprawności zostały pominięte", cards["accuracy"].reason)
+        self.assertNotContains(response, "Zbiór nie ma reguł poprawności")
+        self.assertContains(response, "Kolumny reguły nie ma w tej wersji")
+
     def test_no_assessed_dimension_shows_unassessed_dqs(self) -> None:
         self.assess(column_details={"row_count": 0, "columns": {}})
 
