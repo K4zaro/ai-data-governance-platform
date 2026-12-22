@@ -226,7 +226,11 @@ def dataset_processing(request, pk):
     if not request.user.is_authenticated:
         if not is_htmx:
             return redirect_to_login(request.get_full_path())
+        # Po zalogowaniu wracamy do oglądanej wersji, nie do najnowszej.
         card_url = reverse("catalog:dataset_detail", args=[pk])
+        version_no = request.GET.get("wersja")
+        if version_no:
+            card_url = f"{card_url}?{urlencode({'wersja': version_no})}"
         response = HttpResponse(status=200)
         response["HX-Redirect"] = redirect_to_login(card_url).url
         return response

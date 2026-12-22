@@ -43,7 +43,7 @@
                             <th scope="row">{{ problem.name }}</th>
                             <td class="text-end">{% if problem.completeness is not None %}{{ problem.completeness|floatformat:1 }}%{% else %}–{% endif %}</td>
                             <td class="text-end">{{ problem.missing }}</td>
-                            <td class="text-end">{% if problem.violations is not None %}{{ problem.violations }}{% else %}<span class="text-body-secondary">{% trans "brak reguł" %}</span>{% endif %}</td>
+                            <td class="text-end">{% if problem.violations is not None %}{{ problem.violations }}{% elif problem.rule_skipped %}<span class="text-warning-emphasis">{% trans "reguła pominięta" %}</span>{% else %}<span class="text-body-secondary">{% trans "brak reguł" %}</span>{% endif %}</td>
                         </tr>
                     {% endfor %}
                 </tbody>

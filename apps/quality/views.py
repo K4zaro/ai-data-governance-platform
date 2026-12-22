@@ -131,6 +131,11 @@ def dataset_dashboard(request, pk):
     return render(request, "quality/dataset_dashboard.html", context)
 
 
+def _dashboard_url(pk, version_no: str | None) -> str:
+    url = reverse("quality:dataset_dashboard", args=[pk])
+    return f"{url}?{urlencode({'wersja': version_no})}" if version_no else url
+
+
 @require_GET
 @vary_on_headers("HX-Request")
 def dashboard_panel(request, pk):
@@ -143,16 +148,14 @@ def dashboard_panel(request, pk):
     if not request.user.is_authenticated:
         if not is_htmx:
             return redirect_to_login(request.get_full_path())
+        # Po zalogowaniu wracamy do oglądanej wersji, nie do najnowszej.
         response = HttpResponse(status=200)
-        response["HX-Redirect"] = redirect_to_login(
-            reverse("quality:dataset_dashboard", args=[pk])
-        ).url
+        response["HX-Redirect"] = redirect_to_login(_dashboard_url(pk, request.GET.get("wersja"))).url
         return response
     dataset = get_object_or_404(Dataset, pk=pk)
     version_no = request.GET.get("wersja")
     if not is_htmx:
-        url = reverse("quality:dataset_dashboard", args=[dataset.pk])
-        return redirect(f"{url}?{urlencode({'wersja': version_no})}" if version_no else url)
+        return redirect(_dashboard_url(dataset.pk, version_no))
     context = dashboard_context(dataset, version_no)
     if request.GET.get("stan") == context["state"]:
         return HttpResponse(status=204)

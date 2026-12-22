@@ -6,6 +6,7 @@ from pathlib import Path
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
+from django.contrib.auth.views import redirect_to_login
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -178,7 +179,7 @@ class DashboardResultTests(DashboardTestCase):
         response = self.client.get(self.url)
 
         self.assertNotContains(response, "poniżej progu")
-        self.assertContains(response, "Powyżej progu 80%")
+        self.assertContains(response, "Na poziomie progu 80% lub powyżej")
 
     def test_problems_table_lists_columns_with_problems_first(self) -> None:
         self.full_assessment()
@@ -202,6 +203,30 @@ class DashboardResultTests(DashboardTestCase):
         self.assertContains(response, "klucz: id")
         self.assertContains(response, "Wiek danych: 9,5 dni przy SLA 7 dni")
         self.assertContains(response, "dane nieaktualne")
+
+    def test_skipped_rule_is_marked_in_problems_table(self) -> None:
+        details = {
+            **FULL_DETAILS,
+            "columns": {
+                **FULL_DETAILS["columns"],
+                "email": {"completeness": 95.0, "missing": 10},
+            },
+            "warnings": [{
+                "code": "RULE_TIMEOUT",
+                "rule_id": 3,
+                "columns": ["email"],
+                "message": "Sprawdzenie formatu przekroczyło limit czasu, więc reguła została pominięta.",
+            }],
+        }
+        self.full_assessment(column_details=details)
+
+        response = self.client.get(self.url)
+
+        problems = {p.name: p for p in response.context["column_problems"]}
+        self.assertTrue(problems["email"].rule_skipped)
+        self.assertFalse(problems["dochod"].rule_skipped)
+        self.assertContains(response, "reguła pominięta", count=1)
+        self.assertContains(response, "brak reguł", count=1)
 
     def test_clean_result_has_no_problem_rows(self) -> None:
         details = {
@@ -352,8 +377,15 @@ class DashboardStateTests(DashboardTestCase):
         response = self.panel(stan="x", wersja=1)
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response["HX-Redirect"], f"{reverse('login')}?next={self.url}")
+        self.assertEqual(response["HX-Redirect"], redirect_to_login(f"{self.url}?wersja=1").url)
         self.assertEqual(response.content, b"")
+
+    def test_expired_session_without_version_returns_to_dashboard(self) -> None:
+        self.client.logout()
+
+        response = self.panel(stan="x")
+
+        self.assertEqual(response["HX-Redirect"], f"{reverse('login')}?next={self.url}")
 
     def test_anonymous_user_is_redirected_to_login(self) -> None:
         self.client.logout()

@@ -101,6 +101,7 @@ class ColumnProblem:
     completeness: float | None
     missing: int
     violations: int | None  # None = żadna reguła tej kolumny nie została wykonana
+    rule_skipped: bool = False  # kolumna ma regułę, ale ocena ją pominęła (IAP-90)
 
     @property
     def problem_count(self) -> int:
@@ -110,13 +111,21 @@ class ColumnProblem:
 def column_problems(assessment: QualityAssessment) -> tuple[list[ColumnProblem], int]:
     """Kolumny z brakami albo naruszeniami reguł (najwięcej problemów najpierw) i liczba
     kolumn bez problemów. Same liczby z ``column_details``, bez wartości z pliku."""
-    columns = (assessment.column_details or {}).get("columns", {})
+    details = assessment.column_details or {}
+    columns = details.get("columns", {})
+    skipped = {
+        name
+        for warning in details.get("warnings", [])
+        if str(warning.get("code", "")).startswith("RULE_")
+        for name in warning.get("columns", [])
+    }
     problems = [
         ColumnProblem(
             name=name,
             completeness=info.get("completeness"),
             missing=int(info.get("missing") or 0),
             violations=info.get("violations"),
+            rule_skipped=info.get("violations") is None and name in skipped,
         )
         for name, info in columns.items()
     ]

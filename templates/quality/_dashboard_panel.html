@@ -43,7 +43,7 @@ Bez zmiany stanu serwer odpowiada 204; panel w stanie końcowym nie ma hx-trigge
                         {% if dqs_below_threshold %}
                             <span class="badge text-bg-danger">{% blocktrans with t=settings.dqs_threshold|floatformat:0 %}Alert: poniżej progu {{ t }}%{% endblocktrans %}</span>
                         {% else %}
-                            <span class="badge text-bg-success">{% blocktrans with t=settings.dqs_threshold|floatformat:0 %}Powyżej progu {{ t }}%{% endblocktrans %}</span>
+                            <span class="badge text-bg-success">{% blocktrans with t=settings.dqs_threshold|floatformat:0 %}Na poziomie progu {{ t }}% lub powyżej{% endblocktrans %}</span>
                         {% endif %}
                     {% else %}
                         <p class="h4 mb-1">{% trans "nieoceniony" %}</p>
