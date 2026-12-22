@@ -28,6 +28,10 @@
                                 {% url 'catalog:dataset_upload' as dataset_upload_url %}
                                 {% if dataset_upload_url %}<li class="nav-item"><a class="nav-link{% if request.resolver_match.url_name == 'dataset_upload' %} active{% endif %}" href="{{ dataset_upload_url }}"{% if request.resolver_match.url_name == 'dataset_upload' %} aria-current="page"{% endif %}>{% trans "Dodaj zbiór" %}</a></li>{% endif %}
                             {% endif %}
+                            {% if show_access_request_link %}
+                                {% url 'workflow:request_create' as access_request_url %}
+                                {% if access_request_url %}<li class="nav-item"><a class="nav-link{% if request.resolver_match.view_name == 'workflow:request_create' %} active{% endif %}" href="{{ access_request_url }}">{% trans "Nowy wniosek" %}</a></li>{% endif %}
+                            {% endif %}
                             {% if show_user_admin_link %}
                                 {% url 'admin:auth_user_changelist' as user_admin_url %}
                                 {% if user_admin_url %}<li class="nav-item"><a class="nav-link" href="{{ user_admin_url }}">{% trans "Użytkownicy i role" %}</a></li>{% endif %}

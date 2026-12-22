@@ -21,5 +21,6 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('katalog/', include('apps.catalog.urls')),
     path('katalog/', include('apps.quality.urls')),
+    path('wnioski/', include('apps.workflow.urls')),
     path('', include('apps.accounts.urls')),
 ]
