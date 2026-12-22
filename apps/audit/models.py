@@ -22,6 +22,8 @@ class AuditAction(models.TextChoices):
     QUALITY_SETTINGS_CHANGED = "QUALITY_SETTINGS_CHANGED", "Zmiana progów i wag jakości"
     QUALITY_ASSESSMENT_REQUESTED = "QUALITY_ASSESSMENT_REQUESTED", "Zlecenie oceny jakości"
     EVALUATION_SETTINGS_CHANGED = "EVALUATION_SETTINGS_CHANGED", "Zmiana ustawień oceny zbioru"
+    ACCESS_REQUEST_SUBMITTED = "ACCESS_REQUEST_SUBMITTED", "Złożenie wniosku o dostęp"
+    APPROVAL_DECISION_MADE = "APPROVAL_DECISION_MADE", "Decyzja w procesie zatwierdzania"
 
 
 class AuditLogQuerySet(models.QuerySet):
