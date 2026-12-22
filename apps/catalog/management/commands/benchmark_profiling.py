@@ -4,13 +4,16 @@ Mierzy ``profile_csv`` w bieżącym procesie, czyli tak, jak liczy je proces pot
 Celery. Pamięć to szczytowy RSS procesu (``getrusage``, tylko Linux, np. w kontenerze
 ``worker``); osobno podajemy szczyt RSS sprzed profilowania (sam Django), bo szczyt
 końcowy obejmuje oba.
-Wynik zawiera tylko liczby i nazwy plików, nigdy wartości z pliku (NFR-1).
+Opcjonalny raport JSON zawiera również klasyfikację kolumn, ale nigdy wartości komórek (NFR-1).
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import statistics
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
@@ -50,13 +53,23 @@ class Command(BaseCommand):
             default=DEFAULT_MEMORY_LIMIT_MB,
             help="Próg szczytowej pamięci procesu w MiB (domyślnie 1024).",
         )
+        parser.add_argument(
+            "--report-json",
+            type=Path,
+            help="Zapisz czas i klasyfikację kolumn w raporcie JSON; nie nadpisuj istniejącego pliku.",
+        )
 
-    def handle(self, *args, path: str, repeat: int, memory_limit_mb: int, **options) -> None:
+    def handle(
+        self, *args, path: str, repeat: int, memory_limit_mb: int,
+        report_json: Path | None, **options
+    ) -> None:
         if repeat < 1:
             raise CommandError("Liczba przebiegów musi być dodatnia.")
         file_path = Path(path)
         if not file_path.is_file():
             raise CommandError(f"Plik {file_path} nie istnieje.")
+        if report_json is not None and report_json.exists():
+            raise CommandError(f"Raport {report_json} już istnieje.")
 
         baseline = peak_rss_bytes()
         timings = []
@@ -99,3 +112,43 @@ class Command(BaseCommand):
                 f"(mediana {median:.2f} s, dla porównania)."
             )
         self.stdout.write("\n".join(lines))
+        if report_json is not None:
+            with file_path.open("rb") as stream:
+                checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+            head_path = Path(".git/HEAD")
+            revision = None
+            if head_path.is_file():
+                head = head_path.read_text(encoding="utf-8").strip()
+                if head.startswith("ref: "):
+                    ref_path = Path(".git", head.removeprefix("ref: "))
+                    if ref_path.is_file():
+                        revision = ref_path.read_text(encoding="utf-8").strip()
+                else:
+                    revision = head
+            report = {
+                "recorded_at_utc": datetime.now(timezone.utc).isoformat(),
+                "git_revision": revision,
+                "file_name": file_path.name,
+                "sha256": checksum,
+                "size_bytes": size,
+                "rows": profile.row_count,
+                "columns": [
+                    {
+                        "name": column.name,
+                        "classification": column.classification,
+                        "detected_type": column.detected_type,
+                    }
+                    for column in profile.columns
+                ],
+                "seconds": {
+                    "runs": timings,
+                    "min": best,
+                    "median": median,
+                    "max": max(timings),
+                },
+            }
+            report_json.parent.mkdir(parents=True, exist_ok=True)
+            report_json.write_text(
+                json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
+            self.stdout.write(f"Zapisano raport: {report_json}.")
