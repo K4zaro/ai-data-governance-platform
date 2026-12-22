@@ -1,4 +1,7 @@
-"""Formularz wniosku o dostęp do wersji zbioru (IAP-18). Kwestionariusz ryzyka jest osobnym formularzem (IAP-16)."""
+"""Formularze wniosku o dostęp: złożenie (IAP-18) i poprawa po zwrocie (IAP-140).
+
+Kwestionariusz ryzyka jest osobnym formularzem (IAP-16).
+"""
 
 from django import forms
 
@@ -10,17 +13,9 @@ class VersionChoiceField(forms.ModelChoiceField):
         return f"{obj.dataset.name} – wersja {obj.version_no}"
 
 
-class AccessRequestForm(forms.Form):
-    dataset_version = VersionChoiceField(
-        queryset=requestable_versions().none(),
-        label="Wersja zbioru",
-        empty_label="Wybierz wersję",
-        error_messages={
-            "required": "Wybierz wersję zbioru.",
-            "invalid_choice": "Ta wersja nie jest dostępna do wnioskowania.",
-        },
-        widget=forms.Select(attrs={"class": "form-select"}),
-    )
+class AccessRequestDetailsForm(forms.Form):
+    """Projekt, cel i okres ważności: wspólne dla złożenia i poprawy wniosku (IAP-140)."""
+
     ai_project_name = forms.CharField(
         label="Projekt AI",
         max_length=255,
@@ -41,12 +36,6 @@ class AccessRequestForm(forms.Form):
         widget=forms.DateInput(attrs={"class": "form-control", "type": "date"}, format="%Y-%m-%d"),
     )
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["dataset_version"].queryset = requestable_versions().order_by(
-            "dataset__name", "-version_no"
-        )
-
     def clean_valid_until(self):
         value = self.cleaned_data["valid_until"]
         try:
@@ -54,3 +43,37 @@ class AccessRequestForm(forms.Form):
         except AccessRequestError as exc:
             raise forms.ValidationError(str(exc)) from exc
         return value
+
+
+class AccessRequestForm(AccessRequestDetailsForm):
+    dataset_version = VersionChoiceField(
+        queryset=requestable_versions().none(),
+        label="Wersja zbioru",
+        empty_label="Wybierz wersję",
+        error_messages={
+            "required": "Wybierz wersję zbioru.",
+            "invalid_choice": "Ta wersja nie jest dostępna do wnioskowania.",
+        },
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+
+    field_order = ["dataset_version", "ai_project_name", "purpose", "valid_until"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["dataset_version"].queryset = requestable_versions().order_by(
+            "dataset__name", "-version_no"
+        )
+
+
+class ResubmitForm(AccessRequestDetailsForm):
+    """Poprawa zwróconego wniosku: wersja zbioru zostaje ta sama (IAP-140)."""
+
+    @classmethod
+    def for_request(cls, access_request, data=None):
+        initial = {
+            "ai_project_name": access_request.ai_project_name,
+            "purpose": access_request.purpose,
+            "valid_until": access_request.valid_until,
+        }
+        return cls(data, initial=initial)

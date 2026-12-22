@@ -1,0 +1,29 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{% trans "Popraw wniosek" %} {{ access_request.pk }} | Data Governance{% endblock %}
+
+{% block content %}
+<h1 class="h3">{% trans "Popraw i złóż ponownie wniosek" %} #{{ access_request.pk }}</h1>
+<p>
+    {% trans "Zbiór i wersja" %}:
+    <strong>{{ access_request.dataset_version.dataset.name }} – {% trans "wersja" %} {{ access_request.dataset_version.version_no }}</strong>
+</p>
+{% if return_decision %}
+    <div class="alert alert-warning" role="status">
+        <div class="fw-semibold">{% trans "Powód zwrotu" %} ({{ return_decision.get_stage_display }}):</div>
+        {{ return_decision.justification|linebreaksbr }}
+    </div>
+{% endif %}
+<p class="text-muted">{% trans "Po ponownym złożeniu wniosek wraca do etapu Właściciela danych." %}</p>
+
+<form method="post" class="col-lg-8" novalidate>
+    {% csrf_token %}
+    {% include 'catalog/_form_fields.html' %}
+
+    {% include 'workflow/_questionnaire.html' %}
+
+    <button type="submit" class="btn btn-primary">{% trans "Złóż ponownie" %}</button>
+    <a class="btn btn-outline-secondary" href="{% url 'workflow:request_detail' access_request.pk %}">{% trans "Anuluj" %}</a>
+</form>
+{% endblock %}

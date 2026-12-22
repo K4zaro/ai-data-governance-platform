@@ -52,6 +52,31 @@ def _auto_rejection_text(risk_level: str) -> str:
     )
 
 
+def record_auto_rejection(access_request: AccessRequest, risk_level: str, *, request=None):
+    """Zapisz decyzję systemu dla wniosku odrzuconego z powodu klasy ryzyka.
+
+    Decyzja nie ma oceniającego (`reviewer` NULL), a wpis audit logu nie ma aktora.
+    Wpis ma ten sam kształt co decyzja recenzenta (`transitions.decide`): obiektem jest
+    wniosek, a decyzja jest zagnieżdżona w `after`. Wołać w transakcji zapisu wniosku.
+    """
+    decision = ApprovalDecision.objects.create(
+        request=access_request,
+        stage=ApprovalDecision.Stage.OWNER,
+        reviewer=None,  # decyzja systemu: wnioskodawca nie decyduje o własnym wniosku
+        decision=ApprovalDecision.Decision.REJECT,
+        justification=_auto_rejection_text(risk_level),
+    )
+    log_audit_event(
+        action=AuditAction.APPROVAL_DECISION_MADE,
+        object_type="access_request",
+        object_id=access_request.pk,
+        actor=None,
+        ip=get_client_ip(request),
+        after={**request_audit_state(access_request), "decision": decision_audit_state(decision)},
+    )
+    return decision
+
+
 def submit_access_request(
     *,
     requester,
@@ -97,19 +122,5 @@ def submit_access_request(
             after=request_audit_state(access_request),
         )
         if rejected:
-            decision = ApprovalDecision.objects.create(
-                request=access_request,
-                stage=ApprovalDecision.Stage.OWNER,
-                reviewer=None,  # decyzja systemu: wnioskodawca nie decyduje o własnym wniosku
-                decision=ApprovalDecision.Decision.REJECT,
-                justification=_auto_rejection_text(risk_level),
-            )
-            log_audit_event(
-                action=AuditAction.APPROVAL_DECISION_MADE,
-                object_type="approval_decision",
-                object_id=decision.pk,
-                actor=None,
-                ip=get_client_ip(request),
-                after=decision_audit_state(decision),
-            )
+            record_auto_rejection(access_request, risk_level, request=request)
     return access_request

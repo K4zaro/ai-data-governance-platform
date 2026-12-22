@@ -10,6 +10,9 @@ Uprawnienia (strona „Role systemowe i uprawnienia (RBAC)”):
 - etap Compliance i IOD: osoba w grupie COMPLIANCE_OFFICER albo DPO. Sprawdzamy
   samą grupę, bez `has_any_role`, żeby superuser nie przechodził automatycznie;
 - nikt nie decyduje o własnym wniosku, także superuser.
+
+Zwrócony wniosek (RETURNED) wnioskodawca poprawia i składa ponownie; wraca on wtedy do
+etapu Właściciela, a nie do etapu, który go zwrócił („Modele Danych”, zasada 5).
 """
 
 from __future__ import annotations
@@ -20,9 +23,18 @@ from apps.accounts.roles import Role
 from apps.audit.models import AuditAction
 from apps.audit.services import log_audit_event
 from apps.catalog.models import DatasetAssignment
+from apps.compliance.models import AIRiskAssessment, RiskLevel
+from apps.compliance.risk import classify_risk
 
 from .audit import decision_audit_state, request_audit_state
 from .models import AccessRequest, ApprovalDecision
+from .services import (
+    VERSION_UNAVAILABLE_MESSAGE,
+    AccessRequestError,
+    ensure_future_date,
+    record_auto_rejection,
+    requestable_versions,
+)
 
 State = AccessRequest.State
 Stage = ApprovalDecision.Stage
@@ -163,3 +175,72 @@ def decide(
         )
     access_request.state = new_state
     return approval
+
+
+def can_resubmit(user, access_request: AccessRequest) -> bool:
+    """Czy użytkownik może poprawić i ponownie złożyć wniosek."""
+    return (
+        user.is_authenticated
+        and user.is_active
+        and access_request.requester_id == user.pk
+        and access_request.state == State.RETURNED
+    )
+
+
+def resubmit(
+    access_request: AccessRequest,
+    *,
+    user,
+    ai_project_name: str,
+    purpose: str,
+    valid_until,
+    answers: dict,
+    http_request=None,
+) -> AccessRequest:
+    """Ponowne złożenie zwróconego wniosku z poprawkami i nowym kwestionariuszem.
+
+    Wniosek wraca do OWNER_REVIEW. Klasa ryzyka jest liczona od nowa; przy klasie
+    UNACCEPTABLE wniosek jest od razu odrzucany, tak jak przy pierwszym złożeniu (IAP-18).
+    Wersja zbioru musi nadal być dostępna do wnioskowania (zbiór ACTIVE, wersja DONE).
+    """
+    ensure_future_date(valid_until)
+    risk_level = classify_risk(answers)
+
+    with transaction.atomic():
+        locked = AccessRequest.objects.select_for_update(of=("self",)).get(pk=access_request.pk)
+        if locked.requester_id != user.pk:
+            raise DecisionPermissionError("Ponownie złożyć wniosek może tylko wnioskodawca.")
+        if locked.state != State.RETURNED:
+            raise TransitionError("Ponownie złożyć można tylko wniosek zwrócony do poprawy.")
+        version_available = (
+            requestable_versions()
+            .select_for_update(of=("self", "dataset"))
+            .filter(pk=locked.dataset_version_id)
+            .exists()
+        )
+        if not version_available:
+            raise AccessRequestError(VERSION_UNAVAILABLE_MESSAGE)
+
+        before = request_audit_state(locked)
+        rejected = risk_level == RiskLevel.UNACCEPTABLE
+        locked.ai_project_name = ai_project_name
+        locked.purpose = purpose
+        locked.valid_until = valid_until
+        locked.state = State.REJECTED if rejected else State.OWNER_REVIEW
+        locked.save(update_fields=["ai_project_name", "purpose", "valid_until", "state"])
+        AIRiskAssessment.objects.update_or_create(
+            request=locked, defaults={"answers": answers, "risk_level": risk_level}
+        )
+        locked = AccessRequest.objects.select_related("risk_assessment").get(pk=locked.pk)
+        log_audit_event(
+            action=AuditAction.ACCESS_REQUEST_SUBMITTED,
+            object_type="access_request",
+            object_id=locked.pk,
+            actor=user,
+            request=http_request,
+            before=before,
+            after=request_audit_state(locked),
+        )
+        if rejected:
+            record_auto_rejection(locked, risk_level, request=http_request)
+    return locked

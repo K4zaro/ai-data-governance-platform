@@ -7,4 +7,5 @@ app_name = "workflow"
 urlpatterns = [
     path("nowy/", views.request_create, name="request_create"),
     path("<int:pk>/", views.request_detail, name="request_detail"),
+    path("<int:pk>/popraw/", views.request_resubmit, name="request_resubmit"),
 ]
