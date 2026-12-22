@@ -21,6 +21,7 @@ from django.utils import timezone
 
 from apps.catalog.profiling import clean_column_name, missing_mask, read_csv_frame
 from apps.quality.models import default_weights
+from apps.quality.rule_checks import run_rules, warning_message
 
 SCORE_DECIMALS = 2
 
@@ -167,8 +168,8 @@ WARNING_KEY_COLUMNS_MISSING = "KEY_COLUMNS_MISSING"
 class AssessmentResult:
     """Wynik oceny wersji: pola jak w ``QualityAssessment``, wyniki zaokrąglone do zapisu.
 
-    ``None`` = wymiar nieoceniony. Poprawność i spójność liczy IAP-90; do tego czasu pozostają
-    ``None`` i nie wchodzą do DQS.
+    ``None`` = wymiar nieoceniony. Poprawność i spójność liczą reguły (IAP-90); bez wykonanych
+    reguł danego wymiaru pozostaje on ``None`` i nie wchodzi do DQS.
     """
 
     completeness: float | None = None
@@ -200,6 +201,7 @@ def assess_csv(
     sla_days: int | None = None,
     weights: dict[str, float] | None = None,
     now: datetime | None = None,
+    rules=(),
 ) -> AssessmentResult:
     """Główna funkcja oceny: czyta plik wersji i liczy wymiary jakości oraz DQS.
 
@@ -210,7 +212,9 @@ def assess_csv(
     - ``sla_days``: SLA odświeżania (``Dataset.refresh_sla_days``); brak = aktualność
       nieoceniona,
     - ``weights``: wagi wymiarów (``QualitySettings.weights``); brak = wagi domyślne (równe),
-    - ``now``: chwila oceny; domyślnie teraz.
+    - ``now``: chwila oceny; domyślnie teraz,
+    - ``rules``: reguły jakości zbioru (``QualityRule``, IAP-14); brak = poprawność i spójność
+      nieocenione.
 
     Plik jest czytany tak samo jak przy profilowaniu (``read_csv_frame``), więc gdy nie da się
     go odczytać, rzuca ``ProfilingError`` z komunikatem bez wartości z pliku.
@@ -222,6 +226,7 @@ def assess_csv(
         sla_days=sla_days,
         weights=weights,
         now=now,
+        rules=rules,
     )
 
 
@@ -233,6 +238,7 @@ def assess_frame(
     sla_days: int | None = None,
     weights: dict[str, float] | None = None,
     now: datetime | None = None,
+    rules=(),
 ) -> AssessmentResult:
     """Liczy wymiary dla odczytanej ramki i składa wynik do zapisu (parametry jak ``assess_csv``).
 
@@ -248,6 +254,18 @@ def assess_frame(
             "timeliness": {"sla_days": 7, "age_days": 9.5},
             "warnings": [{"code": "KEY_COLUMNS_MISSING", "columns": ["id"], "message": "..."}],
         }
+
+    Gdy są reguły, dochodzą (liczby, bez wartości z pliku): ``columns[nazwa]["violations"]``
+    (wiersze łamiące reguły tej kolumny; tylko kolumny z wykonaną regułą) oraz::
+
+        "rules": {
+            "accuracy": {"evaluated": 2, "skipped": 1, "failed_rows": 3,
+                         "items": [{"rule_id": 7, "violations": 2}]},
+            "consistency": {...},
+        }
+
+    Pominięta reguła (brak kolumny, błędne parametry, limit czasu regex) nie liczy się do
+    wymiaru i zostawia ostrzeżenie (``RULE_COLUMN_MISSING``, ``RULE_INVALID``, ``RULE_TIMEOUT``).
     """
     completeness_result = completeness(frame)
     uniqueness_result = uniqueness(frame, key_columns)
@@ -269,6 +287,18 @@ def assess_frame(
             }
         )
 
+    rule_checks = run_rules(frame, rules)
+    for outcome in rule_checks.outcomes:
+        if outcome.warning_code:
+            warnings.append(
+                {
+                    "code": outcome.warning_code,
+                    "rule_id": outcome.rule_id,
+                    "columns": outcome.warning_columns,
+                    "message": warning_message(outcome.warning_code),
+                }
+            )
+
     column_details = {
         "row_count": len(frame),
         "columns": {
@@ -287,7 +317,28 @@ def assess_frame(
         },
         "warnings": warnings,
     }
+    for name, violations in rule_checks.column_violations.items():
+        column_details["columns"][name]["violations"] = violations
+    if rule_checks.outcomes:
+        column_details["rules"] = {
+            dimension.lower(): {
+                "evaluated": result.evaluated,
+                "skipped": result.skipped,
+                "failed_rows": result.failed_rows,
+                "items": [
+                    {"rule_id": outcome.rule_id, "violations": outcome.violations}
+                    for outcome in rule_checks.outcomes
+                    if outcome.dimension == dimension and outcome.violations is not None
+                ],
+            }
+            for dimension, result in (
+                ("ACCURACY", rule_checks.accuracy),
+                ("CONSISTENCY", rule_checks.consistency),
+            )
+        }
     scores = {
+        "accuracy": rule_checks.accuracy.score,
+        "consistency": rule_checks.consistency.score,
         "completeness": completeness_result.score,
         "uniqueness": uniqueness_result.score,
         "timeliness": timeliness_score,
@@ -295,6 +346,8 @@ def assess_frame(
     return AssessmentResult(
         completeness=round_score(completeness_result.score),
         uniqueness=round_score(uniqueness_result.score),
+        accuracy=round_score(rule_checks.accuracy.score),
+        consistency=round_score(rule_checks.consistency.score),
         timeliness=round_score(timeliness_score),
         dqs=round_score(dqs(scores, weights)),
         column_details=column_details,
