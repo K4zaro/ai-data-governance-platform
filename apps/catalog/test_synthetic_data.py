@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import random
 import tempfile
 from datetime import date
@@ -119,10 +120,47 @@ class SyntheticCsvCommandsTests(SimpleTestCase):
         self.assertIn("NFR-3", report)
         self.assertNotIn("@example", report)  # raport bez wartości z pliku (NFR-1)
 
+    def test_benchmark_writes_classification_report(self) -> None:
+        call_command("generate_synthetic_csv", str(self.path), rows=200, stdout=io.StringIO())
+        report_path = self.path.with_suffix(".json")
+
+        call_command(
+            "benchmark_profiling", str(self.path), repeat=1,
+            report_json=report_path, stdout=io.StringIO(),
+        )
+
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        self.assertEqual(report["rows"], 200)
+        self.assertEqual(len(report["columns"]), 16)
+        self.assertEqual(report["columns"][3]["name"], "pesel")
+        self.assertEqual(report["columns"][3]["classification"], "PII")
+        self.assertEqual(report["columns"][3]["detected_type"], "PESEL")
+        self.assertEqual(len(report["seconds"]["runs"]), 1)
+        self.assertNotIn("@example", report_path.read_text(encoding="utf-8"))
+
+        with self.assertRaises(CommandError):
+            call_command(
+                "benchmark_profiling", str(self.path), repeat=1,
+                report_json=report_path, stdout=io.StringIO(),
+            )
+
     def test_generate_respects_size_limit(self) -> None:
         call_command("generate_synthetic_csv", str(self.path), size_mb=0.05, stdout=io.StringIO())
 
         self.assertLessEqual(self.path.stat().st_size, int(0.05 * 1024 * 1024))
+
+    def test_generate_wide_file_duplicates_values(self) -> None:
+        call_command(
+            "generate_synthetic_csv", str(self.path), rows=2,
+            column_copies=2, stdout=io.StringIO(),
+        )
+
+        with self.path.open(encoding="utf-8") as stream:
+            header = stream.readline().strip().split(",")
+            first_row = stream.readline().strip().split(",")
+        self.assertEqual(len(header), 32)
+        self.assertEqual(header[16:], [f"{name}_2" for name in header[:16]])
+        self.assertEqual(first_row[:16], first_row[16:])
 
     def test_generate_does_not_overwrite_without_force(self) -> None:
         self.path.write_bytes(b"x")
