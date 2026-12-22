@@ -1,23 +1,29 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser, Group
 from django.test import TestCase
+from django.utils import timezone
 
 from apps.accounts.roles import Role
 from apps.audit.models import AuditAction, AuditLog
 from apps.catalog.models import Dataset, DatasetAssignment, DatasetVersion
+from apps.compliance.models import AIRiskAssessment
 
 from .models import AccessRequest, ApprovalDecision
+from .services import AccessRequestError
+from .test_submission import MINIMAL_ANSWERS, UNACCEPTABLE_ANSWERS
 from .transitions import (
     DecisionPermissionError,
     TransitionError,
     WorkflowError,
     can_decide,
+    can_resubmit,
     decide,
     next_state,
+    resubmit,
 )
 
 User = get_user_model()
@@ -44,7 +50,11 @@ class TransitionsTestBase(TestCase):
         cls.dpo = _user("wf_dpo", Role.DPO)
         cls.dataset = Dataset.objects.create(name="Zbiór procesu", status=Dataset.Status.ACTIVE)
         cls.version = DatasetVersion.objects.create(
-            dataset=cls.dataset, version_no=1, file_path="v1.csv", uploaded_by=cls.owner
+            dataset=cls.dataset,
+            version_no=1,
+            file_path="v1.csv",
+            uploaded_by=cls.owner,
+            processing_status=DatasetVersion.ProcessingStatus.DONE,
         )
         cls.pii_version = DatasetVersion.objects.create(
             dataset=cls.dataset,
@@ -52,6 +62,7 @@ class TransitionsTestBase(TestCase):
             file_path="v2.csv",
             uploaded_by=cls.owner,
             contains_pii=True,
+            processing_status=DatasetVersion.ProcessingStatus.DONE,
         )
         for user, role in ((cls.owner, "OWNER"), (cls.steward, "STEWARD")):
             DatasetAssignment.objects.create(
@@ -285,3 +296,101 @@ class DecisionAuditTests(TransitionsTestBase):
         self.assertFalse(
             AuditLog.objects.filter(action=AuditAction.APPROVAL_DECISION_MADE).exists()
         )
+
+
+HIGH_ANSWERS = {**MINIMAL_ANSWERS, "regulated_safety_product": "regulated_safety_product_yes"}
+
+
+class ResubmitTests(TransitionsTestBase):
+    def setUp(self) -> None:
+        self.request = self._request(state=State.COMPLIANCE_REVIEW)
+        AIRiskAssessment.objects.create(
+            request=self.request, answers=MINIMAL_ANSWERS, risk_level="MINIMAL"
+        )
+        self._decide(self.request, self.compliance, Decision.RETURN, justification="Popraw klasę.")
+
+    def _resubmit(self, user=None, **overrides):
+        fields = {
+            "ai_project_name": "Scoring v2",
+            "purpose": "Poprawiony cel",
+            "valid_until": timezone.localdate() + timedelta(days=60),
+            "answers": HIGH_ANSWERS,
+        }
+        fields.update(overrides)
+        return resubmit(self.request, user=user or self.engineer, **fields)
+
+    def test_resubmitted_request_goes_back_to_owner_with_new_data(self) -> None:
+        self.assertTrue(can_resubmit(self.engineer, self.request))
+        result = self._resubmit()
+        self.request.refresh_from_db()
+        self.assertEqual(result.state, State.OWNER_REVIEW)
+        self.assertEqual(self.request.state, State.OWNER_REVIEW)
+        self.assertEqual(self.request.ai_project_name, "Scoring v2")
+        self.assertEqual(self.request.purpose, "Poprawiony cel")
+        assessment = AIRiskAssessment.objects.get(request=self.request)
+        self.assertEqual(assessment.risk_level, "HIGH")
+        self.assertEqual(assessment.answers, HIGH_ANSWERS)
+        # Historia decyzji zostaje, a Właściciel może znowu zdecydować.
+        self.assertEqual(self.request.decisions.count(), 1)
+        self.assertTrue(can_decide(self.owner, self.request))
+
+    def test_resubmitted_request_passes_all_stages_again(self) -> None:
+        self._resubmit()
+        self.request.refresh_from_db()
+        for reviewer in (self.owner, self.steward, self.compliance):
+            self._decide(self.request, reviewer)
+        self.assertEqual(self.request.state, State.APPROVED)
+
+    def test_unacceptable_risk_rejects_at_once_with_system_decision(self) -> None:
+        result = self._resubmit(answers=UNACCEPTABLE_ANSWERS)
+        self.assertEqual(result.state, State.REJECTED)
+        system_decision = self.request.decisions.order_by("-id").first()
+        self.assertIsNone(system_decision.reviewer)
+        self.assertEqual(system_decision.decision, Decision.REJECT)
+        entry = AuditLog.objects.filter(action=AuditAction.APPROVAL_DECISION_MADE).latest("id")
+        self.assertIsNone(entry.actor)
+        self.assertEqual(entry.object_id, str(self.request.pk))
+        self.assertEqual(entry.after["decision"]["id"], system_decision.pk)
+
+    def test_only_requester_can_resubmit(self) -> None:
+        superuser = _user("wf_super_resubmit", is_superuser=True)
+        for user in (self.owner, self.compliance, superuser):
+            with self.subTest(user=user.username):
+                self.assertFalse(can_resubmit(user, self.request))
+                with self.assertRaises(DecisionPermissionError):
+                    self._resubmit(user=user)
+        self.request.refresh_from_db()
+        self.assertEqual(self.request.state, State.RETURNED)
+
+    def test_only_returned_request_can_be_resubmitted(self) -> None:
+        for state in (State.OWNER_REVIEW, State.DPO_REVIEW, State.APPROVED, State.REJECTED):
+            with self.subTest(state=state):
+                AccessRequest.objects.filter(pk=self.request.pk).update(state=state)
+                self.request.refresh_from_db()
+                self.assertFalse(can_resubmit(self.engineer, self.request))
+                with self.assertRaises(TransitionError):
+                    self._resubmit()
+
+    def test_past_validity_date_is_rejected(self) -> None:
+        with self.assertRaises(AccessRequestError):
+            self._resubmit(valid_until=timezone.localdate())
+        self.request.refresh_from_db()
+        self.assertEqual(self.request.state, State.RETURNED)
+        self.assertEqual(self.request.purpose, "Trening modelu")
+
+    def test_archived_dataset_blocks_resubmission(self) -> None:
+        Dataset.objects.filter(pk=self.dataset.pk).update(status=Dataset.Status.ARCHIVED)
+        with self.assertRaises(AccessRequestError):
+            self._resubmit()
+        self.request.refresh_from_db()
+        self.assertEqual(self.request.state, State.RETURNED)
+
+    def test_resubmission_is_logged_without_free_text(self) -> None:
+        self._resubmit(purpose=PII_JUSTIFICATION)
+        entry = AuditLog.objects.filter(action=AuditAction.ACCESS_REQUEST_SUBMITTED).latest("id")
+        self.assertEqual(entry.actor, self.engineer)
+        self.assertEqual(entry.before["state"], "RETURNED")
+        self.assertEqual(entry.before["risk_level"], "MINIMAL")
+        self.assertEqual(entry.after["state"], "OWNER_REVIEW")
+        self.assertEqual(entry.after["risk_level"], "HIGH")
+        self.assertNotIn("example.com", str(entry.before) + str(entry.after))
