@@ -77,7 +77,7 @@ _PESEL_WEIGHTS = np.array([1, 3, 7, 9, 1, 3, 7, 9, 1, 3], dtype=np.int64)
 # NIP: 10 cyfr, opcjonalnie z prefiksem PL i myślnikami lub spacjami (np. 123-456-78-90,
 # 123-45-67-890).
 _NIP_RE = r"(?:PL ?)?[0-9]{3}[- ]?[0-9]{2,3}[- ]?[0-9]{2}[- ]?[0-9]{2,3}"
-_NIP_WEIGHTS = (6, 5, 7, 2, 3, 4, 5, 6, 7)
+_NIP_WEIGHTS = np.array([6, 5, 7, 2, 3, 4, 5, 6, 7], dtype=np.int64)
 
 # \w obejmuje litery Unicode, więc adresy z polskimi literami (łukasz@example.pl) też pasują.
 _EMAIL_RE = r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}"
@@ -122,13 +122,13 @@ def _nip_matches(values: pd.Series) -> pd.Series:
     candidates = digits[upper.str.fullmatch(_NIP_RE) & digits.str.fullmatch(r"[0-9]{10}")]
     result = pd.Series(False, index=values.index)
     if not candidates.empty:
-        result.loc[candidates.index] = candidates.map(_nip_checksum_ok).astype(bool)
+        numbers = (
+            np.frombuffer("".join(candidates).encode("ascii"), dtype=np.uint8).reshape(-1, 10)
+            - ord("0")
+        ).astype(np.int64)
+        control = numbers[:, :9] @ _NIP_WEIGHTS % 11
+        result.loc[candidates.index] = (control != 10) & (control == numbers[:, 9])
     return result
-
-
-def _nip_checksum_ok(nip: str) -> bool:
-    control = sum(int(digit) * weight for digit, weight in zip(nip, _NIP_WEIGHTS)) % 11
-    return control != 10 and control == int(nip[9])
 
 
 def _email_matches(values: pd.Series) -> pd.Series:
@@ -154,16 +154,34 @@ def _account_matches(values: pd.Series) -> pd.Series:
     candidates = compact[compact.str.fullmatch(_ACCOUNT_RE)]
     result = pd.Series(False, index=values.index)
     if not candidates.empty:
-        result.loc[candidates.index] = candidates.map(_iban_checksum_ok).astype(bool)
+        result.loc[candidates.index] = _iban_checksums_ok(candidates)
     return result
 
 
-def _iban_checksum_ok(account: str) -> bool:
-    if account.isdigit():  # NRB to polski IBAN bez prefiksu kraju
-        account = "PL" + account
-    rearranged = account[4:] + account[:4]
-    numeric = "".join(str(int(char, 36)) for char in rearranged)
-    return int(numeric) % 97 == 1
+def _iban_checksums_ok(accounts: pd.Series) -> np.ndarray:
+    """Sprawdza mod 97 równolegle dla kont; pętla przechodzi po pozycjach, nie po kontach."""
+    # NRB to polski IBAN bez prefiksu kraju. Po przeniesieniu czterech pierwszych
+    # znaków na koniec cyfry zajmują jedną pozycję, a litery dwie (A=10 ... Z=35).
+    is_nrb = accounts.str.slice(0, 1).str.isdigit()
+    normalized = accounts.where(~is_nrb, "PL" + accounts)
+    rearranged = normalized.str.slice(4) + normalized.str.slice(0, 4)
+    width = int(rearranged.str.len().max())
+    padded = rearranged.str.pad(width, side="right", fillchar="\0")
+    chars = np.frombuffer("".join(padded).encode("ascii"), dtype=np.uint8).reshape(-1, width)
+    remainder = np.zeros(len(accounts), dtype=np.int64)
+    for column in chars.T:
+        digit = (column >= ord("0")) & (column <= ord("9"))
+        letter = (column >= ord("A")) & (column <= ord("Z"))
+        remainder = np.where(
+            digit,
+            (remainder * 10 + column.astype(np.int64) - ord("0")) % 97,
+            np.where(
+                letter,
+                (remainder * 100 + column.astype(np.int64) - ord("A") + 10) % 97,
+                remainder,
+            ),
+        )
+    return remainder == 1
 
 
 # Kolejność rozstrzyga remis przy tej samej pewności (od najbardziej specyficznego).

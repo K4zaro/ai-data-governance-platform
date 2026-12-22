@@ -172,6 +172,14 @@ class BankAccountDetectorTests(SimpleTestCase):
 
         self.assertEqual(result.classification, CLASSIFICATION_INTERNAL)
 
+    def test_iban_with_letters_and_different_lengths(self) -> None:
+        result = _classify(
+            "kolumna_a", "GB82 WEST 1234 5698 7654 32", "DE89 3704 0044 0532 0130 00",
+            "FR14 2004 1010 0505 0001 3M02 606",
+        )
+
+        self.assertEqual((result.detected_type, result.confidence), (TYPE_BANK_ACCOUNT, 1.0))
+
 
 class ThresholdTests(SimpleTestCase):
     def test_threshold_is_80_percent(self) -> None:
