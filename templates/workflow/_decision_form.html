@@ -1,0 +1,37 @@
+{% load i18n %}
+{# Formularz decyzji na karcie wniosku (IAP-139); kontekst: decision_form, decision_stage, access_request. #}
+<section class="card mb-4" aria-labelledby="decision-heading">
+    <div class="card-body">
+        <h2 class="h5" id="decision-heading">{% trans "Twoja decyzja" %}: {{ decision_stage.label }}</h2>
+        <form method="post" action="{% url 'workflow:request_decide' access_request.pk %}" novalidate>
+            {% csrf_token %}
+            {{ decision_form.expected_state }}
+            {% if decision_form.non_field_errors %}
+                <div class="alert alert-danger" role="alert">
+                    {% for error in decision_form.non_field_errors %}<div>{{ error }}</div>{% endfor %}
+                </div>
+            {% endif %}
+            <fieldset class="mb-3">
+                <legend class="form-label fs-6">{{ decision_form.decision.label }} <span aria-hidden="true">*</span></legend>
+                {% for choice in decision_form.decision %}
+                    <div class="form-check form-check-inline">
+                        {{ choice.tag }}
+                        <label class="form-check-label" for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label>
+                    </div>
+                {% endfor %}
+                {% for error in decision_form.decision.errors %}
+                    <div class="text-danger small mt-1" role="alert">{{ error }}</div>
+                {% endfor %}
+            </fieldset>
+            <div class="mb-3">
+                <label class="form-label" for="{{ decision_form.justification.id_for_label }}">{{ decision_form.justification.label }} <span aria-hidden="true">*</span></label>
+                {{ decision_form.justification }}
+                <div class="form-text">{{ decision_form.justification.help_text }}</div>
+                {% for error in decision_form.justification.errors %}
+                    <div class="text-danger small mt-1" role="alert">{{ error }}</div>
+                {% endfor %}
+            </div>
+            <button type="submit" class="btn btn-primary">{% trans "Zapisz decyzję" %}</button>
+        </form>
+    </div>
+</section>

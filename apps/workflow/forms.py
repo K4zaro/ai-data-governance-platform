@@ -1,10 +1,12 @@
-"""Formularze wniosku o dostęp: złożenie (IAP-18) i poprawa po zwrocie (IAP-140).
+"""Formularze wniosku o dostęp: złożenie (IAP-18), poprawa po zwrocie (IAP-140)
+i decyzja recenzenta (IAP-139).
 
 Kwestionariusz ryzyka jest osobnym formularzem (IAP-16).
 """
 
 from django import forms
 
+from .models import AccessRequest, ApprovalDecision
 from .services import AccessRequestError, ensure_future_date, requestable_versions
 
 
@@ -77,3 +79,35 @@ class ResubmitForm(AccessRequestDetailsForm):
             "valid_until": access_request.valid_until,
         }
         return cls(data, initial=initial)
+
+
+class DecisionForm(forms.Form):
+    """Decyzja recenzenta na bieżącym etapie wniosku (IAP-139)."""
+
+    decision = forms.ChoiceField(
+        label="Decyzja",
+        choices=ApprovalDecision.Decision.choices,
+        widget=forms.RadioSelect,
+        error_messages={
+            "required": "Wybierz decyzję.",
+            "invalid_choice": "Wybierz jedną z dostępnych decyzji.",
+        },
+    )
+    justification = forms.CharField(
+        label="Uzasadnienie",
+        max_length=2000,
+        help_text="Wymagane przy każdej decyzji. Widoczne w historii decyzji wniosku.",
+        error_messages={
+            "required": "Podaj uzasadnienie decyzji.",
+            "max_length": "Uzasadnienie może mieć najwyżej %(limit_value)d znaków.",
+        },
+        widget=forms.Textarea(attrs={"class": "form-control", "rows": 3}),
+    )
+    # Stan widziany przez recenzenta; serwis odrzuca decyzję, jeśli wniosek zmienił stan.
+    expected_state = forms.ChoiceField(
+        choices=AccessRequest.State.choices, widget=forms.HiddenInput
+    )
+
+    @classmethod
+    def for_request(cls, access_request, data=None):
+        return cls(data, initial={"expected_state": access_request.state})

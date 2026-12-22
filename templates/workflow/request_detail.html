@@ -29,6 +29,10 @@
     </div>
 {% endif %}
 
+{% if decision_form %}
+    {% include 'workflow/_decision_form.html' %}
+{% endif %}
+
 <h2 class="h5">{% trans "Historia decyzji" %}</h2>
 {% if decisions %}
     <table class="table">
