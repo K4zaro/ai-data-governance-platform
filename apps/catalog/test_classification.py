@@ -183,6 +183,13 @@ class ThresholdTests(SimpleTestCase):
         self.assertEqual(result.detected_type, TYPE_PESEL)
         self.assertEqual(result.confidence, 0.8)
 
+    def test_filter_does_not_skip_matches_after_initial_values(self) -> None:
+        values = ["brak"] * 100 + [VALID_PESELS[0]] * 400
+
+        result = classify_column("kolumna_a", pd.Series(values, dtype=str))
+
+        self.assertEqual((result.detected_type, result.confidence), (TYPE_PESEL, 0.8))
+
     def test_below_threshold_is_not_enough(self) -> None:
         result = _classify("kolumna_a", *VALID_PESELS[:3], "brak", "brak")  # 3 z 5 = 60%
 

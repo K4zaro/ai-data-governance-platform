@@ -330,11 +330,26 @@ def _rounded(ratio: float | None) -> float | None:
 def _detector_ratios(values: pd.Series, *, name_suggests_phone: bool) -> dict[str, float]:
     if values.empty:
         return {}
+    lengths = values.str.len()
+    has_at = values.str.contains("@", regex=False)
+    # Warunki konieczne, więc odrzucenie wartości nie może ukryć poprawnego dopasowania.
+    possible = {
+        TYPE_PESEL: lengths.eq(11),
+        TYPE_NIP: lengths.between(10, 17),
+        TYPE_BANK_ACCOUNT: lengths.ge(15) & ~has_at,
+        TYPE_EMAIL: has_at,
+        # Najdłuższy format telefonu ma mniej niż 32 znaki; zapas chroni nowe formaty.
+        TYPE_PHONE: lengths.between(9, 32),
+    }
     ratios = {}
     for kind, detector in _VALUE_DETECTORS:
+        candidates = values[possible[kind]]
+        if candidates.empty:
+            ratios[kind] = 0.0
+            continue
         if kind == TYPE_PHONE:
-            matches = detector(values, name_suggests_phone=name_suggests_phone)
+            matches = detector(candidates, name_suggests_phone=name_suggests_phone)
         else:
-            matches = detector(values)
-        ratios[kind] = float(matches.mean())
+            matches = detector(candidates)
+        ratios[kind] = float(matches.sum() / len(values))
     return ratios
