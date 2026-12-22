@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{% trans "Wniosek" %} {{ access_request.pk }} | Data Governance{% endblock %}
+
+{% block content %}
+<h1 class="h3">{% trans "Wniosek" %} #{{ access_request.pk }}</h1>
+<dl class="row">
+    <dt class="col-sm-3">{% trans "Stan" %}</dt>
+    <dd class="col-sm-9"><span class="badge text-bg-secondary">{{ access_request.get_state_display }}</span></dd>
+    <dt class="col-sm-3">{% trans "Zbiór i wersja" %}</dt>
+    <dd class="col-sm-9"><a href="{% url 'catalog:dataset_detail' access_request.dataset_version.dataset.pk %}">{{ access_request.dataset_version.dataset.name }}</a> – {% trans "wersja" %} {{ access_request.dataset_version.version_no }}</dd>
+    <dt class="col-sm-3">{% trans "Projekt AI" %}</dt>
+    <dd class="col-sm-9">{{ access_request.ai_project_name }}</dd>
+    <dt class="col-sm-3">{% trans "Cel" %}</dt>
+    <dd class="col-sm-9">{{ access_request.purpose|linebreaksbr }}</dd>
+    <dt class="col-sm-3">{% trans "Ważny do" %}</dt>
+    <dd class="col-sm-9">{{ access_request.valid_until|date:"Y-m-d" }}</dd>
+    <dt class="col-sm-3">{% trans "Składający" %}</dt>
+    <dd class="col-sm-9">{{ access_request.requester.username }}</dd>
+    <dt class="col-sm-3">{% trans "Klasa ryzyka" %}</dt>
+    <dd class="col-sm-9">{{ access_request.risk_assessment.get_risk_level_display }}</dd>
+</dl>
+
+<h2 class="h5">{% trans "Historia decyzji" %}</h2>
+{% if decisions %}
+    <table class="table">
+        <thead>
+            <tr>
+                <th scope="col">{% trans "Etap" %}</th>
+                <th scope="col">{% trans "Decyzja" %}</th>
+                <th scope="col">{% trans "Oceniający" %}</th>
+                <th scope="col">{% trans "Uzasadnienie" %}</th>
+                <th scope="col">{% trans "Data" %}</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for decision in decisions %}
+                <tr>
+                    <td>{{ decision.get_stage_display }}</td>
+                    <td>{{ decision.get_decision_display }}</td>
+                    <td>{{ decision.reviewer.username }}</td>
+                    <td>{{ decision.justification }}</td>
+                    <td>{{ decision.decided_at|date:"Y-m-d H:i" }}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% else %}
+    <p class="text-muted">{% trans "Brak decyzji." %}</p>
+{% endif %}
+{% endblock %}
