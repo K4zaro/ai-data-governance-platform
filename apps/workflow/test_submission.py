@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from apps.accounts.roles import Role
 from apps.audit.models import AuditAction, AuditLog
-from apps.catalog.models import Dataset, DatasetVersion
+from apps.catalog.models import Dataset, DatasetAssignment, DatasetVersion
 from apps.compliance.models import AIRiskAssessment
 
 from .models import AccessRequest, ApprovalDecision
@@ -385,9 +385,19 @@ class RequestCardTests(SubmissionTestBase):
 
     def test_reviewer_roles_can_open_card(self):
         access_request = self.create()
+        assignment_roles = {
+            Role.DATA_OWNER: DatasetAssignment.Role.OWNER,
+            Role.DATA_STEWARD: DatasetAssignment.Role.STEWARD,
+        }
         for role in (Role.DATA_OWNER, Role.DATA_STEWARD, Role.COMPLIANCE_OFFICER, Role.DPO, Role.ADMIN):
             with self.subTest(role=role):
-                self.client.force_login(make_user(f"card_{role.value.lower()}_iap18", role))
+                user = make_user(f"card_{role.value.lower()}_iap18", role)
+                if role in assignment_roles:
+                    DatasetAssignment.objects.create(
+                        dataset=self.version.dataset, user=user,
+                        role=assignment_roles[role], assigned_by=self.owner,
+                    )
+                self.client.force_login(user)
                 response = self.client.get(reverse("workflow:request_detail", args=[access_request.pk]))
                 self.assertEqual(response.status_code, 200)
 

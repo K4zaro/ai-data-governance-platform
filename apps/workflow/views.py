@@ -4,7 +4,7 @@ from django.core.exceptions import PermissionDenied
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from apps.accounts.permissions import has_any_role, role_required
+from apps.accounts.permissions import role_required
 from apps.accounts.roles import Role
 from apps.audit.models import AuditAction
 from apps.audit.services import log_audit_event
@@ -19,12 +19,10 @@ from .transitions import (
     WorkflowError,
     can_decide,
     can_resubmit,
+    can_view,
     decide,
     resubmit,
 )
-
-# Wniosek widzi składający oraz każda rola po stronie oceny (nie-inżynier AI).
-REVIEWER_ROLES = tuple(role for role in Role if role is not Role.AI_ENGINEER)
 
 
 @role_required(Role.AI_ENGINEER)
@@ -54,20 +52,20 @@ def request_create(request):
 
 
 def _get_request_for_card(request, pk):
-    """Wniosek z karty; widzi go składający i każda rola oceniająca, reszta dostaje 403."""
+    """Wniosek z karty; kto może ją otworzyć, określa `can_view`; reszta dostaje 403."""
     access_request = get_object_or_404(
         AccessRequest.objects.select_related(
             "dataset_version__dataset", "requester", "risk_assessment"
         ),
         pk=pk,
     )
-    if access_request.requester_id != request.user.pk and not has_any_role(request.user, *REVIEWER_ROLES):
+    if not can_view(request.user, access_request):
         log_audit_event(
             action=AuditAction.ACCESS_DENIED,
             object_type="access_request",
             object_id=access_request.pk,
             request=request,
-            after={"required": "requester or reviewer role"},
+            after={"required": "requester, assigned owner or steward, compliance, DPO or admin"},
         )
         raise PermissionDenied("Nie masz uprawnień do tego wniosku.")
     return access_request
@@ -93,7 +91,7 @@ def _render_card(request, access_request, decision_form=None):
 @login_required
 @require_GET
 def request_detail(request, pk):
-    """Karta wniosku: stan, wersja, ryzyko i historia decyzji (IAP-136). Składający i role oceniające.
+    """Karta wniosku: stan, wersja, ryzyko i historia decyzji (IAP-136). Dostęp: `can_view`.
 
     Osoba, która może zdecydować na bieżącym etapie, widzi formularz decyzji (IAP-139).
     """
@@ -116,13 +114,14 @@ def _deny_decision(request, access_request, message):
 def request_decide(request, pk):
     """Decyzja recenzenta na bieżącym etapie (IAP-139). Uprawnienia sprawdza serwis przejść."""
     access_request = _get_request_for_card(request, pk)
-    if request.POST.get("expected_state") != access_request.state:
-        messages.error(request, "Wniosek zmienił stan od otwarcia strony. Sprawdź jego aktualny stan.")
-        return redirect("workflow:request_detail", pk=access_request.pk)
+    # Najpierw uprawnienia: próba osoby nieuprawnionej trafia do audytu także przy nieaktualnym formularzu.
     if not can_decide(request.user, access_request):
         if access_request.requester_id == request.user.pk:
             _deny_decision(request, access_request, "Nie możesz podjąć decyzji o własnym wniosku.")
         _deny_decision(request, access_request, "Nie możesz podjąć decyzji na tym etapie wniosku.")
+    if request.POST.get("expected_state") != access_request.state:
+        messages.error(request, "Wniosek zmienił stan od otwarcia strony. Sprawdź jego aktualny stan.")
+        return redirect("workflow:request_detail", pk=access_request.pk)
 
     form = DecisionForm.for_request(access_request, request.POST)
     if not form.is_valid():

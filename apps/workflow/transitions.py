@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from django.db import transaction
 
+from apps.accounts.permissions import has_any_role
 from apps.accounts.roles import Role
 from apps.audit.models import AuditAction
 from apps.audit.services import log_audit_event
@@ -101,6 +102,31 @@ def _in_group(user, role: Role) -> bool:
     return user.groups.filter(name=role.value).exists()
 
 
+def _is_assigned_reviewer(user, access_request: AccessRequest, stage: str) -> bool:
+    """Osoba przypisana do zbioru w roli z danego etapu, która nadal ma odpowiednią rolę globalną."""
+    assignment_role, global_role = _ASSIGNED_STAGES[stage]
+    return _in_group(user, global_role) and DatasetAssignment.objects.filter(
+        dataset_id=access_request.dataset_version.dataset_id,
+        user=user,
+        role=assignment_role,
+    ).exists()
+
+
+def can_view(user, access_request: AccessRequest) -> bool:
+    """Czy użytkownik może otworzyć kartę wniosku.
+
+    Widzi ją składający, Właściciel i Steward przypisani do zbioru oraz role
+    Compliance, IOD i Administrator, które nie są przypisywane do zbiorów.
+    """
+    if not user.is_authenticated or not user.is_active:
+        return False
+    if access_request.requester_id == user.pk:
+        return True
+    if has_any_role(user, Role.COMPLIANCE_OFFICER, Role.DPO, Role.ADMIN):
+        return True
+    return any(_is_assigned_reviewer(user, access_request, stage) for stage in _ASSIGNED_STAGES)
+
+
 def can_decide(user, access_request: AccessRequest) -> bool:
     """Czy użytkownik może teraz podjąć decyzję o wniosku."""
     if not user.is_authenticated or not user.is_active:
@@ -112,12 +138,7 @@ def can_decide(user, access_request: AccessRequest) -> bool:
     if stage is None:
         return False
     if stage in _ASSIGNED_STAGES:
-        assignment_role, global_role = _ASSIGNED_STAGES[stage]
-        return _in_group(user, global_role) and DatasetAssignment.objects.filter(
-            dataset_id=access_request.dataset_version.dataset_id,
-            user=user,
-            role=assignment_role,
-        ).exists()
+        return _is_assigned_reviewer(user, access_request, stage)
     return _in_group(user, _ROLE_STAGES[stage])
 
 

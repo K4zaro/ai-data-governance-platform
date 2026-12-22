@@ -30,6 +30,7 @@ class WorkflowViewsTestBase(TestCase):
         cls.owner = make_user("views_owner", Role.DATA_OWNER)
         cls.other_owner = make_user("views_owner2", Role.DATA_OWNER)
         cls.steward = make_user("views_steward", Role.DATA_STEWARD)
+        cls.other_steward = make_user("views_steward2", Role.DATA_STEWARD)
         cls.compliance = make_user("views_compliance", Role.COMPLIANCE_OFFICER)
         cls.dataset = Dataset.objects.create(name="Zbiór widoków", status=Dataset.Status.ACTIVE)
         cls.version = DatasetVersion.objects.create(
@@ -42,6 +43,11 @@ class WorkflowViewsTestBase(TestCase):
         for user, role in ((cls.owner, "OWNER"), (cls.steward, "STEWARD")):
             DatasetAssignment.objects.create(
                 dataset=cls.dataset, user=user, role=role, assigned_by=cls.owner
+            )
+        other_dataset = Dataset.objects.create(name="Inny zbiór", status=Dataset.Status.ACTIVE)
+        for user, role in ((cls.other_owner, "OWNER"), (cls.other_steward, "STEWARD")):
+            DatasetAssignment.objects.create(
+                dataset=other_dataset, user=user, role=role, assigned_by=cls.other_owner
             )
 
     def _request(self, state=State.OWNER_REVIEW, requester=None) -> AccessRequest:
@@ -88,12 +94,30 @@ class DecisionFormOnCardTests(WorkflowViewsTestBase):
 
     def test_others_see_card_without_the_form(self) -> None:
         access_request = self._request()
-        for user in (self.engineer, self.steward, self.compliance, self.other_owner):
+        for user in (self.engineer, self.steward, self.compliance):
             with self.subTest(user=user.username):
                 self.client.force_login(user)
                 response = self.client.get(self._card(access_request))
                 self.assertEqual(response.status_code, 200)
                 self.assertNotContains(response, FORM_HEADING)
+
+    def test_owner_and_steward_of_another_dataset_get_403_and_audit_entry(self) -> None:
+        access_request = self._request()
+        for user in (self.other_owner, self.other_steward):
+            with self.subTest(user=user.username):
+                self.client.force_login(user)
+                before = self._denied_count()
+                response = self.client.get(self._card(access_request))
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(self._denied_count(), before + 1)
+
+    def test_assigned_user_without_global_role_gets_403(self) -> None:
+        access_request = self._request()
+        self.owner.groups.clear()
+        self.client.force_login(self.owner)
+        before = self._denied_count()
+        self.assertEqual(self.client.get(self._card(access_request)).status_code, 403)
+        self.assertEqual(self._denied_count(), before + 1)
 
     def test_no_form_in_final_state(self) -> None:
         access_request = self._request(state=State.APPROVED)
@@ -146,6 +170,21 @@ class DecideViewTests(WorkflowViewsTestBase):
                 self.assertEqual(self._denied_count(), before + 1)
         access_request.refresh_from_db()
         self.assertEqual(access_request.state, State.OWNER_REVIEW)
+
+    def test_stale_form_without_stage_permission_gets_403_and_audit_entry(self) -> None:
+        access_request = self._request(state=State.STEWARD_REVIEW)
+        # Obie osoby widzą kartę, ale na etapie Stewarda nie mogą decydować.
+        for user in (self.owner, self.compliance):
+            with self.subTest(user=user.username):
+                before = self._denied_count()
+                response = self._post_decision(
+                    access_request, user, expected_state=State.OWNER_REVIEW
+                )
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(self._denied_count(), before + 1)
+        access_request.refresh_from_db()
+        self.assertEqual(access_request.state, State.STEWARD_REVIEW)
+        self.assertFalse(ApprovalDecision.objects.exists())
 
     def test_superuser_cannot_approve_own_request(self) -> None:
         superuser = make_user("views_superuser", Role.COMPLIANCE_OFFICER)
