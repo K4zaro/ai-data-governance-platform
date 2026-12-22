@@ -137,14 +137,18 @@ def _email_matches(values: pd.Series) -> pd.Series:
 
 def _phone_matches(values: pd.Series, *, name_suggests_phone: bool) -> pd.Series:
     """Polski numer telefonu: dokładnie 9 cyfr po opcjonalnym prefiksie +48 / 0048."""
-    national_digits = values.str.replace(rf"^{_PHONE_PREFIX}", "", regex=True).str.replace(
-        r"[^0-9]", "", regex=True
-    )
-    matches = values.str.fullmatch(_PHONE_FORMATTED_RE) & (national_digits.str.len() == 9)
+    formatted = values[values.str.fullmatch(_PHONE_FORMATTED_RE)]
+    matches = pd.Series(False, index=values.index)
+    if not formatted.empty:
+        national_digits = formatted.str.replace(
+            rf"^{_PHONE_PREFIX}", "", regex=True
+        ).str.replace(r"[^0-9]", "", regex=True)
+        valid = national_digits.str.len() == 9
+        if not name_suggests_phone:
+            valid &= ~formatted.str.fullmatch(_PHONE_AMOUNT_LIKE_RE)
+        matches.loc[formatted.index] = valid
     if name_suggests_phone:
         matches |= values.str.fullmatch(_PHONE_BARE_RE)
-    else:
-        matches &= ~values.str.fullmatch(_PHONE_AMOUNT_LIKE_RE)
     return matches
 
 
