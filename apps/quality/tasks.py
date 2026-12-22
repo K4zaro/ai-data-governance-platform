@@ -59,6 +59,7 @@ def assess_dataset_version(assessment_id: int) -> str | None:
         if version.processing_status != DatasetVersion.ProcessingStatus.DONE:
             raise ValueError("Wersja nie ma zakończonego profilowania.")
         dataset = version.dataset
+        rules = list(dataset.quality_rules.all())  # tylko reguły tego zbioru, przed otwarciem pliku
         settings = QualitySettings.load()
         with open_dataset_file(version.file_path, mode="rb") as stream:
             result = assess_csv(
@@ -68,6 +69,7 @@ def assess_dataset_version(assessment_id: int) -> str | None:
                 sla_days=dataset.refresh_sla_days,
                 weights=settings.weights,
                 now=timezone.now(),
+                rules=rules,
             )
         with transaction.atomic():
             saved = _owned(assessment_id, started_at).update(

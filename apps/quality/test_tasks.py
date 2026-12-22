@@ -1,6 +1,7 @@
 """Testy oceny w tle i ponawiania dla IAP-87."""
 from __future__ import annotations
 
+import json
 import tempfile
 from datetime import timedelta
 from pathlib import Path
@@ -18,13 +19,19 @@ from apps.audit.models import AuditAction, AuditLog
 from apps.catalog.models import Dataset, DatasetVersion
 from apps.catalog.storage import save_dataset_file
 from apps.catalog.tasks import profile_dataset_version
-from apps.quality.models import QualityAssessment, QualitySettings
+from apps.quality.models import QualityAssessment, QualityRule, QualitySettings
 from apps.quality.recovery import requeue_stuck_assessments
 from apps.quality.scoring import assess_csv
 from apps.quality.tasks import assess_dataset_version, create_assessment
 
 User = get_user_model()
 CSV = b"id;name\n1;Alice\n2;Bob\n2;Charlie\n"
+RULES_CSV = (
+    b"id;age;start;end\n"
+    b"1;30;2026-01-01;2026-01-02\n"
+    b"2;-5;2026-03-01;2026-02-01\n"
+    b"3;40;2026-01-01;2026-01-05\n"
+)
 
 
 class AssessmentTests(TestCase):
@@ -82,6 +89,60 @@ class AssessmentTests(TestCase):
         third.refresh_from_db()
         self.assertEqual(third.dqs, 100)
         self.assertEqual(QualityAssessment.objects.count(), 3)
+
+    def _assess(self, dataset, csv=RULES_CSV):
+        version = DatasetVersion.objects.create(
+            dataset=dataset, version_no=dataset.versions.count() + 1, uploaded_by=self.owner,
+            file_path=save_dataset_file(csv, filename="data.csv"),
+            processing_status=DatasetVersion.ProcessingStatus.DONE,
+        )
+        assessment = QualityAssessment.objects.create(version=version)
+        self.assertEqual(assess_dataset_version.delay(assessment.pk).get(), QualityAssessment.Status.DONE)
+        assessment.refresh_from_db()
+        return assessment
+
+    def _rule(self, dataset, kind, dimension, columns, params):
+        return QualityRule.objects.create(
+            dataset=dataset, kind=kind, dimension=dimension, columns=columns,
+            params=params, created_by=self.owner,
+        )
+
+    def test_worker_applies_dataset_rules(self):
+        range_rule = self._rule(self.dataset, "RANGE", "ACCURACY", ["age"], {"min": 0})
+        self._rule(self.dataset, "CROSS_COLUMN", "CONSISTENCY", ["start", "end"],
+                   {"operator": "<=", "compare_as": "date"})
+        assessment = self._assess(self.dataset)
+        self.assertAlmostEqual(assessment.accuracy, 66.67)
+        self.assertAlmostEqual(assessment.consistency, 66.67)
+        self.assertAlmostEqual(assessment.dqs, 86.67)  # (100 + 100 + 66,67 + 66,67 + 100) / 5
+        details = assessment.column_details
+        self.assertEqual(details["columns"]["age"]["violations"], 1)
+        self.assertEqual(details["columns"]["start"]["violations"], 1)
+        self.assertEqual(details["rules"]["accuracy"]["failed_rows"], 1)
+        self.assertEqual(
+            details["rules"]["accuracy"]["items"], [{"rule_id": range_rule.pk, "violations": 1}]
+        )
+        self.assertNotIn("2026-03-01", json.dumps(details))
+
+    def test_worker_without_rules_leaves_accuracy_and_consistency_empty(self):
+        assessment = self._assess(self.dataset)
+        self.assertIsNone(assessment.accuracy)
+        self.assertIsNone(assessment.consistency)
+        self.assertNotIn("rules", assessment.column_details)
+
+    def test_rule_with_missing_column_warns_and_assessment_is_done(self):
+        rule = self._rule(self.dataset, "RANGE", "ACCURACY", ["nope"], {"min": 0})
+        assessment = self._assess(self.dataset)
+        self.assertIsNone(assessment.accuracy)
+        warnings = [w for w in assessment.column_details["warnings"] if w["rule_id"] == rule.pk]
+        self.assertEqual([w["code"] for w in warnings], ["RULE_COLUMN_MISSING"])
+
+    def test_rules_of_another_dataset_are_not_applied(self):
+        other = Dataset.objects.create(name="Other", key_columns=["id"])
+        self._rule(other, "RANGE", "ACCURACY", ["age"], {"min": 0})
+        assessment = self._assess(self.dataset)
+        self.assertIsNone(assessment.accuracy)
+        self.assertAlmostEqual(self._assess(other).accuracy, 66.67)  # własny zbiór reguły ją widzi
 
     def test_assessment_passes_through_pending_running_and_done(self):
         assessment = QualityAssessment.objects.create(version=self.version)

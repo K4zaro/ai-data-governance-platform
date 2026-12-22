@@ -1,0 +1,37 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{% trans "Nowy wniosek o dostęp" %} | Data Governance{% endblock %}
+
+{% block content %}
+<h1 class="h3">{% trans "Nowy wniosek o dostęp do zbioru" %}</h1>
+<form method="post" class="col-lg-8" novalidate>
+    {% csrf_token %}
+    {% include 'catalog/_form_fields.html' %}
+
+    <h2 class="h5 mt-4">{% trans "Kwestionariusz ryzyka AI" %}</h2>
+    {% if questionnaire.non_field_errors %}
+        <div class="alert alert-danger" role="alert">
+            {% for error in questionnaire.non_field_errors %}<div>{{ error }}</div>{% endfor %}
+        </div>
+    {% endif %}
+    {% for field in questionnaire %}
+        <fieldset class="mb-3">
+            <legend class="form-label fs-6">{{ field.label }}{% if field.field.required %} <span aria-hidden="true">*</span>{% endif %}</legend>
+            {% if field.help_text %}<div class="form-text mb-2">{{ field.help_text }}</div>{% endif %}
+            {% for choice in field %}
+                <div class="form-check">
+                    {{ choice.tag }}
+                    <label class="form-check-label" for="{{ choice.id_for_label }}">{{ choice.choice_label }}</label>
+                </div>
+            {% endfor %}
+            {% for error in field.errors %}
+                <div class="text-danger small mt-1" role="alert">{{ error }}</div>
+            {% endfor %}
+        </fieldset>
+    {% endfor %}
+
+    <button type="submit" class="btn btn-primary">{% trans "Złóż wniosek" %}</button>
+    <a class="btn btn-outline-secondary" href="{% url 'home' %}">{% trans "Anuluj" %}</a>
+</form>
+{% endblock %}
