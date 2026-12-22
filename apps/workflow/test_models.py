@@ -110,6 +110,13 @@ class ApprovalDecisionTests(WorkflowModelsTestBase):
         self.assertEqual(decision.stage, "COMPLIANCE")
         self.assertIsNotNone(decision.decided_at)
 
+    def test_system_decision_without_reviewer_is_allowed_and_audited(self) -> None:
+        decision = self._decision(self._request(), reviewer=None)
+
+        decision.refresh_from_db()
+        self.assertIsNone(decision.reviewer)
+        self.assertIsNone(decision_audit_state(decision)["reviewer_id"])
+
     def test_decision_without_justification_rejected_by_database(self) -> None:
         request = self._request()
         for justification in ("", "   ", "\n\t "):

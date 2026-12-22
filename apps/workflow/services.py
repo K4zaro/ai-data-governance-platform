@@ -11,7 +11,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.audit.models import AuditAction
-from apps.audit.services import log_audit_event
+from apps.audit.services import get_client_ip, log_audit_event
 from apps.catalog.models import Dataset, DatasetVersion
 from apps.compliance.models import AIRiskAssessment, RiskLevel
 from apps.compliance.risk import classify_risk
@@ -100,7 +100,7 @@ def submit_access_request(
             decision = ApprovalDecision.objects.create(
                 request=access_request,
                 stage=ApprovalDecision.Stage.OWNER,
-                reviewer=requester,
+                reviewer=None,  # decyzja systemu: wnioskodawca nie decyduje o własnym wniosku
                 decision=ApprovalDecision.Decision.REJECT,
                 justification=_auto_rejection_text(risk_level),
             )
@@ -108,8 +108,8 @@ def submit_access_request(
                 action=AuditAction.APPROVAL_DECISION_MADE,
                 object_type="approval_decision",
                 object_id=decision.pk,
-                actor=requester,
-                request=request,
+                actor=None,
+                ip=get_client_ip(request),
                 after=decision_audit_state(decision),
             )
     return access_request

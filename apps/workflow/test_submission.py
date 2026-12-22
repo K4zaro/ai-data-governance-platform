@@ -153,7 +153,7 @@ class UnacceptableRiskTests(SubmissionTestBase):
         decision = access_request.decisions.get()
         self.assertEqual(decision.stage, ApprovalDecision.Stage.OWNER)
         self.assertEqual(decision.decision, ApprovalDecision.Decision.REJECT)
-        self.assertEqual(decision.reviewer, self.engineer)
+        self.assertIsNone(decision.reviewer)
         self.assertIn("Niedopuszczalne", decision.justification)
         self.assertContains(self.client.get(response["Location"]), "od razu odrzucony")
 
@@ -173,6 +173,8 @@ class UnacceptableRiskTests(SubmissionTestBase):
         decision = ApprovalDecision.objects.get()
         made = AuditLog.objects.get(action=AuditAction.APPROVAL_DECISION_MADE)
         self.assertEqual(made.object_id, str(decision.pk))
+        self.assertIsNone(made.actor)
+        self.assertEqual(made.after["reviewer_id"], None)
         dump = json.dumps(list(AuditLog.objects.values("after")), ensure_ascii=False)
         self.assertNotIn(decision.justification, dump)
 
@@ -348,6 +350,19 @@ class RequestCardTests(SubmissionTestBase):
         self.assertContains(response, "Niedopuszczalne")
         self.assertContains(response, ApprovalDecision.objects.get().justification.split("„")[0])
         self.assertContains(response, "Właściciel danych")
+        self.assertContains(response, "System (automatycznie)")
+
+    def test_card_shows_human_reviewer_name(self):
+        access_request = self.create()
+        ApprovalDecision.objects.create(
+            request=access_request, stage=ApprovalDecision.Stage.OWNER, reviewer=self.owner,
+            decision=ApprovalDecision.Decision.APPROVE, justification="Ok",
+        )
+
+        response = self.client.get(reverse("workflow:request_detail", args=[access_request.pk]))
+
+        self.assertContains(response, "owner_iap18")
+        self.assertNotContains(response, "System (automatycznie)")
 
     def test_card_without_decisions_says_so(self):
         access_request = self.create()

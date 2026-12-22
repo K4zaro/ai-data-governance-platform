@@ -2,6 +2,8 @@
 
 Przejścia między stanami robi IAP-19, a blokadę zmian decyzji IAP-20.
 Wniosek i decyzje są zapisem procesu, więc nie znikają kaskadowo (PROTECT).
+Decyzja bez oceniającego (`reviewer` NULL) to decyzja automatyczna systemu, np. odrzucenie
+wniosku o niedopuszczalnej klasie ryzyka (IAP-18).
 """
 
 from django.conf import settings
@@ -75,7 +77,12 @@ class ApprovalDecision(models.Model):
     request = models.ForeignKey(AccessRequest, on_delete=models.PROTECT, related_name="decisions")
     stage = models.CharField(max_length=20, choices=Stage.choices)
     reviewer = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="approval_decisions"
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="approval_decisions",
+        null=True,
+        blank=True,
+        help_text="Oceniający; NULL = decyzja automatyczna systemu",
     )
     decision = models.CharField(max_length=20, choices=Decision.choices)
     justification = models.TextField(help_text="Uzasadnienie decyzji (wymagane)")

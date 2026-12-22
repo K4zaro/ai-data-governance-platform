@@ -39,7 +39,7 @@
                 <tr>
                     <td>{{ decision.get_stage_display }}</td>
                     <td>{{ decision.get_decision_display }}</td>
-                    <td>{{ decision.reviewer.username }}</td>
+                    <td>{% if decision.reviewer %}{{ decision.reviewer.username }}{% else %}{% trans "System (automatycznie)" %}{% endif %}</td>
                     <td>{{ decision.justification }}</td>
                     <td>{{ decision.decided_at|date:"Y-m-d H:i" }}</td>
                 </tr>
