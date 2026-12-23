@@ -27,21 +27,33 @@ class Command(BaseCommand):
         )
         parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="Ziarno losowania.")
         parser.add_argument(
+            "--column-copies", type=int, default=1,
+            help="Liczba kopii 16 kolumn (np. 2 daje 32 kolumny).",
+        )
+        parser.add_argument(
             "--force", action="store_true", help="Nadpisz plik, jeśli już istnieje."
         )
 
-    def handle(self, *args, output: str, rows, size_mb, seed: int, force: bool, **options) -> None:
+    def handle(
+        self, *args, output: str, rows, size_mb, seed: int,
+        column_copies: int, force: bool, **options
+    ) -> None:
         if rows is not None and rows < 1:
             raise CommandError("Liczba wierszy musi być dodatnia.")
         if size_mb is not None and size_mb <= 0:
             raise CommandError("Rozmiar musi być dodatni.")
+        if column_copies < 1:
+            raise CommandError("Liczba kopii kolumn musi być dodatnia.")
         path = Path(output)
         if path.exists() and not force:
             raise CommandError(f"Plik {path} już istnieje (użyj --force, żeby go nadpisać).")
 
         max_bytes = int(size_mb * MIB) if size_mb is not None else None
         with open(path, "wb") as stream:
-            stats = write_synthetic_csv(stream, rows=rows, max_bytes=max_bytes, seed=seed)
+            stats = write_synthetic_csv(
+                stream, rows=rows, max_bytes=max_bytes, seed=seed,
+                column_copies=column_copies,
+            )
 
         self.stdout.write(
             f"Zapisano {path}: {stats.rows} wierszy, {stats.bytes_written} B "

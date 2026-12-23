@@ -67,6 +67,7 @@ Fragment w stanie końcowym (DONE, FAILED) nie ma hx-trigger, więc odpytywanie 
                 {% else %}
                     <p>{% trans "Ocena nie została jeszcze zlecona." %}</p>
                 {% endif %}
+                <p><a class="btn btn-primary btn-sm" href="{% url 'quality:dataset_dashboard' dataset.pk %}?wersja={{ selected.version_no }}">{% trans "Otwórz dashboard jakości" %}</a></p>
                 {% if can_reassess %}
                     <form method="post" action="{% url 'catalog:dataset_reassess' dataset.pk selected.version_no %}">
                         {% csrf_token %}

@@ -82,25 +82,32 @@ def write_synthetic_csv(
     rows: int | None = None,
     max_bytes: int | None = None,
     seed: int = DEFAULT_SEED,
+    column_copies: int = 1,
 ) -> SyntheticCsvStats:
     """Zapisuje nagłówek i wiersze syntetycznego zbioru do ``stream`` (UTF-8, separator ``,``).
 
     Kończy po ``rows`` wierszach albo przed wierszem, który przekroczyłby ``max_bytes``
     (rozmiar całego pliku z nagłówkiem). Trzeba podać co najmniej jeden z limitów.
-    Ten sam ``seed`` daje ten sam plik.
+    Ten sam ``seed`` i ``column_copies`` dają ten sam plik. Kopie kolumn służą
+    do pomiaru szerokich plików (IAP-85).
     """
     if rows is None and max_bytes is None:
         raise ValueError("Podaj liczbę wierszy albo maksymalny rozmiar pliku.")
     if rows is not None and rows < 0:
         raise ValueError("Liczba wierszy nie może być ujemna.")
+    if column_copies < 1:
+        raise ValueError("Liczba kopii kolumn musi być dodatnia.")
 
-    header = (DELIMITER.join(COLUMNS) + LINE_END).encode("utf-8")
+    columns = list(COLUMNS) + [
+        f"{name}_{copy}" for copy in range(2, column_copies + 1) for name in COLUMNS
+    ]
+    header = (DELIMITER.join(columns) + LINE_END).encode("utf-8")
     if max_bytes is not None and len(header) > max_bytes:
         raise ValueError("Limit rozmiaru jest mniejszy niż sam nagłówek.")
     stream.write(header)
     written = len(header)
     count = 0
-    for line in _lines(random.Random(seed)):
+    for line in _lines(random.Random(seed), column_copies=column_copies):
         if rows is not None and count >= rows:
             break
         encoded = line.encode("utf-8")
@@ -112,11 +119,11 @@ def write_synthetic_csv(
     return SyntheticCsvStats(rows=count, bytes_written=written)
 
 
-def _lines(rng: random.Random) -> Iterator[str]:
+def _lines(rng: random.Random, *, column_copies: int) -> Iterator[str]:
     row_id = 0
     while True:
         row_id += 1
-        yield DELIMITER.join(_row(rng, row_id)) + LINE_END
+        yield DELIMITER.join(_row(rng, row_id) * column_copies) + LINE_END
 
 
 def _row(rng: random.Random, row_id: int) -> list[str]:
