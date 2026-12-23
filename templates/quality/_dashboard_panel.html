@@ -1,0 +1,84 @@
+{% load i18n %}
+{% comment %}
+Dopóki trwa profilowanie wersji albo ocena, panel odpytuje serwer co 3 s (jak karta zbioru, IAP-76).
+Bez zmiany stanu serwer odpowiada 204; panel w stanie końcowym nie ma hx-trigger.
+{% endcomment %}
+<div id="dashboard-panel"{% if in_progress %}
+     hx-get="{% url 'quality:dashboard_panel' dataset.pk %}?stan={{ state|urlencode }}&amp;wersja={{ selected.version_no }}"
+     hx-trigger="every 3s"
+     hx-swap="outerHTML"{% endif %}>
+    {% if not selected %}
+        <p class="alert alert-info" role="status">{% trans "Zbiór nie ma jeszcze żadnej wersji." %}</p>
+    {% elif in_progress %}
+        <p class="alert alert-secondary" role="status">
+            <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>
+            {% if selected.processing_status != 'DONE' %}
+                {% blocktrans with no=selected.version_no %}Wersja {{ no }} jest jeszcze przetwarzana. Ocena jakości zacznie się po profilowaniu.{% endblocktrans %}
+            {% else %}
+                {% blocktrans with no=selected.version_no status=assessment.get_status_display %}Ocena wersji {{ no }} trwa ({{ status }}). Wynik pojawi się bez przeładowania strony.{% endblocktrans %}
+            {% endif %}
+        </p>
+    {% elif selected.processing_status == 'FAILED' %}
+        <div class="alert alert-danger" role="status">
+            <p class="mb-1">{% trans "Profilowanie tej wersji nie powiodło się, więc nie ma oceny jakości." %}</p>
+            {% if selected.processing_error %}<p class="mb-0">{% trans "Przyczyna" %}: {{ selected.processing_error }}</p>{% endif %}
+        </div>
+    {% elif assessment.status == 'FAILED' %}
+        <div class="alert alert-danger" role="status">
+            <p class="mb-1">{% trans "Ocena jakości tej wersji nie powiodła się." %}</p>
+            {% if assessment.error %}<p class="mb-0">{% trans "Przyczyna" %}: {{ assessment.error }}</p>{% endif %}
+        </div>
+    {% elif assessment.status == 'DONE' %}
+        <p class="text-body-secondary">
+            {% blocktrans with no=selected.version_no %}Wersja {{ no }}{% endblocktrans %} ·
+            {% trans "ocena z" %} {{ assessment.evaluated_at|date:"d.m.Y H:i" }}
+        </p>
+
+        <section class="mb-4" aria-labelledby="dqs-heading">
+            <div class="card {% if dqs_below_threshold %}border-danger{% endif %}">
+                <div class="card-body">
+                    <h2 class="h6 text-body-secondary mb-1" id="dqs-heading">{% trans "Data Quality Score (DQS)" %}</h2>
+                    {% if assessment.dqs is not None %}
+                        <p class="display-6 mb-1 {% if dqs_below_threshold %}text-danger{% endif %}">{{ assessment.dqs|floatformat:1 }}%</p>
+                        {% if dqs_below_threshold %}
+                            <span class="badge text-bg-danger">{% blocktrans with t=settings.dqs_threshold|floatformat:0 %}Alert: poniżej progu {{ t }}%{% endblocktrans %}</span>
+                        {% else %}
+                            <span class="badge text-bg-success">{% blocktrans with t=settings.dqs_threshold|floatformat:0 %}Na poziomie progu {{ t }}% lub powyżej{% endblocktrans %}</span>
+                        {% endif %}
+                    {% else %}
+                        <p class="h4 mb-1">{% trans "nieoceniony" %}</p>
+                        <p class="small text-body-secondary mb-0">{% trans "Żaden wymiar nie został oceniony." %}</p>
+                    {% endif %}
+                </div>
+            </div>
+        </section>
+
+        <section class="mb-4" aria-labelledby="dimensions-heading">
+            <h2 class="h5" id="dimensions-heading">{% trans "Wymiary jakości" %}</h2>
+            <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-5 g-3">
+                {% for card in cards %}
+                    <div class="col">
+                        <div class="card h-100 {% if card.below_threshold %}border-warning{% endif %}" data-dimension="{{ card.key }}">
+                            <div class="card-body">
+                                <h3 class="h6 mb-2">{{ card.label }}</h3>
+                                {% if card.assessed %}
+                                    <p class="h4 mb-1 {% if card.below_threshold %}text-warning-emphasis{% endif %}">{{ card.score|floatformat:1 }}%</p>
+                                    {% if card.below_threshold %}
+                                        <span class="badge text-bg-warning text-wrap text-start lh-sm">{% blocktrans with t=settings.dimension_threshold|floatformat:0 %}Ostrzeżenie: poniżej progu {{ t }}%{% endblocktrans %}</span>
+                                    {% endif %}
+                                {% else %}
+                                    <p class="h5 mb-1 text-body-secondary">{% trans "nieoceniony" %}</p>
+                                    <p class="small text-body-secondary mb-0">{{ card.reason|capfirst }}</p>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+                {% endfor %}
+            </div>
+        </section>
+
+        {% include 'quality/_dashboard_problems.html' %}
+    {% else %}
+        <p class="alert alert-secondary" role="status">{% trans "Ta wersja nie ma jeszcze oceny jakości." %}</p>
+    {% endif %}
+</div>

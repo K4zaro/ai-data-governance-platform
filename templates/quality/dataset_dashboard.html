@@ -1,0 +1,36 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{% trans "Dashboard jakości" %} – {{ dataset.name }} | Data Governance{% endblock %}
+
+{% block content %}
+<nav aria-label="{% trans 'Ścieżka' %}">
+    <ol class="breadcrumb">
+        <li class="breadcrumb-item"><a href="{% url 'catalog:dataset_list' %}">{% trans "Katalog" %}</a></li>
+        <li class="breadcrumb-item"><a href="{% url 'catalog:dataset_detail' dataset.pk %}">{{ dataset.name }}</a></li>
+        <li class="breadcrumb-item active" aria-current="page">{% trans "Dashboard jakości" %}</li>
+    </ol>
+</nav>
+
+<div class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-3">
+    <div>
+        <h1 class="h3 mb-1">{% trans "Dashboard jakości" %}</h1>
+        <p class="text-body-secondary mb-0">{{ dataset.name }}</p>
+    </div>
+    {% if versions|length > 1 %}
+        <form method="get" class="d-flex align-items-end gap-2">
+            <div>
+                <label class="form-label small mb-1" for="version-select">{% trans "Wersja" %}</label>
+                <select class="form-select form-select-sm" id="version-select" name="wersja">
+                    {% for version in versions %}
+                        <option value="{{ version.version_no }}"{% if version == selected %} selected{% endif %}>{% blocktrans with no=version.version_no %}Wersja {{ no }}{% endblocktrans %}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <button class="btn btn-outline-secondary btn-sm" type="submit">{% trans "Pokaż" %}</button>
+        </form>
+    {% endif %}
+</div>
+
+{% include 'quality/_dashboard_panel.html' %}
+{% endblock %}

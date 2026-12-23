@@ -17,6 +17,13 @@ class AuditAction(models.TextChoices):
     CLASSIFICATION_CHANGED = "CLASSIFICATION_CHANGED", "Zmiana klasyfikacji kolumny"
     ROLE_CHANGED = "ROLE_CHANGED", "Zmiana roli"
     ACCESS_DENIED = "ACCESS_DENIED", "Odmowa dostępu (403)"
+    QUALITY_RULE_CREATED = "QUALITY_RULE_CREATED", "Dodanie reguły jakości"
+    QUALITY_RULE_DELETED = "QUALITY_RULE_DELETED", "Usunięcie reguły jakości"
+    QUALITY_SETTINGS_CHANGED = "QUALITY_SETTINGS_CHANGED", "Zmiana progów i wag jakości"
+    QUALITY_ASSESSMENT_REQUESTED = "QUALITY_ASSESSMENT_REQUESTED", "Zlecenie oceny jakości"
+    EVALUATION_SETTINGS_CHANGED = "EVALUATION_SETTINGS_CHANGED", "Zmiana ustawień oceny zbioru"
+    ACCESS_REQUEST_SUBMITTED = "ACCESS_REQUEST_SUBMITTED", "Złożenie wniosku o dostęp"
+    APPROVAL_DECISION_MADE = "APPROVAL_DECISION_MADE", "Decyzja w procesie zatwierdzania"
 
 
 class AuditLogQuerySet(models.QuerySet):

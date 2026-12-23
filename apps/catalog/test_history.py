@@ -3,6 +3,7 @@ from __future__ import annotations
 from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.accounts.roles import Role
 from apps.catalog.admin import DatasetVersionAdmin
@@ -44,7 +45,7 @@ class VersionHistoryViewTests(VersioningTestCase):
         self.assertContains(response, "drugi_owner")
         for version in (self.version1, self.version2):
             version.refresh_from_db()
-            self.assertContains(response, version.uploaded_at.strftime("%d.%m.%Y"))
+            self.assertContains(response, timezone.localtime(version.uploaded_at).strftime("%d.%m.%Y"))
 
     def test_older_versions_are_marked_read_only_and_latest_is_current(self) -> None:
         self.client.force_login(self.owner)

@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% load i18n %}
+
+{% block title %}{% trans "Nowy wniosek o dostęp" %} | Data Governance{% endblock %}
+
+{% block content %}
+<h1 class="h3">{% trans "Nowy wniosek o dostęp do zbioru" %}</h1>
+<form method="post" class="col-lg-8" novalidate>
+    {% csrf_token %}
+    {% include 'catalog/_form_fields.html' %}
+
+    {% include 'workflow/_questionnaire.html' %}
+
+    <button type="submit" class="btn btn-primary">{% trans "Złóż wniosek" %}</button>
+    <a class="btn btn-outline-secondary" href="{% url 'home' %}">{% trans "Anuluj" %}</a>
+</form>
+{% endblock %}

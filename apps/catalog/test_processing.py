@@ -7,6 +7,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
+from django.contrib.auth.views import redirect_to_login
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -169,7 +170,7 @@ class ProcessingStatusTests(TestCase):
         response = self.panel(stan="1:PENDING", wersja=1)
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response["HX-Redirect"], f"{reverse('login')}?next={self.card_url}")
+        self.assertEqual(response["HX-Redirect"], redirect_to_login(f"{self.card_url}?wersja=1").url)
         self.assertEqual(response.content, b"")
         self.assertNotIn("Location", response)
 

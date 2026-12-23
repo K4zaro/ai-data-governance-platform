@@ -41,6 +41,45 @@ class ColumnClassificationForm(forms.Form):
     )
 
 
+class EvaluationSettingsForm(forms.Form):
+    """SLA odświeżania i klucz unikalności zbioru (IAP-88).
+
+    Kolumny klucza wybiera się z najnowszej przetworzonej wersji. Bez takiej wersji
+    formularz ma tylko SLA, a zapisany klucz zostaje bez zmian.
+    """
+
+    refresh_sla_days = forms.IntegerField(
+        label="SLA odświeżania (dni)",
+        required=False,
+        min_value=1,
+        max_value=3650,
+        help_text="Po ilu dniach od wgrania wersji dane przestają być aktualne (1–3650). "
+        "Puste pole: aktualność nie jest oceniana.",
+        widget=forms.NumberInput(attrs={"class": "form-control", "style": "max-width: 12rem"}),
+    )
+    key_columns = forms.MultipleChoiceField(
+        label="Kolumny klucza",
+        required=False,
+        help_text="Kolumny, których wartości razem identyfikują wiersz. "
+        "Bez zaznaczenia kluczem jest cały wiersz.",
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "form-check-input"}),
+        error_messages={"invalid_choice": "Kolumna %(value)s nie istnieje w najnowszej wersji zbioru."},
+    )
+
+    def __init__(self, *args, columns: list[str] | None = None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.columns = columns or []
+        if columns:
+            self.fields["key_columns"].choices = [(name, name) for name in columns]
+        else:
+            del self.fields["key_columns"]
+
+    def clean_key_columns(self):
+        # Kolejność jak w pliku, bez powtórzeń.
+        chosen = set(self.cleaned_data["key_columns"])
+        return [name for name in self.columns if name in chosen]
+
+
 class NewVersionForm(_CsvFileForm):
     """Formularz wgrania nowej wersji istniejącego zbioru (IAP-50)."""
 
